@@ -11,6 +11,7 @@ TipoHallazgo = Literal[
     "consumo_nocturno",
     "pico_hora_punta",
     "contador_plano",
+    "fase_muerta",
     "exceso_reactiva",
 ]
 Severidad = Literal["alta", "media", "baja"]

@@ -39,6 +39,10 @@ INSTANTANEAS = (
 CONTADORES = ("kwh_adelante", "kwh_atras", "kvarh_adelante", "kvarh_atras")
 FORMATO_TIEMPO = "%Y-%m-%d %H:%M"
 FRACCION_ILEGIBLE_MAXIMA = 0.01
+FRACCION_TENSION_IMPLAUSIBLE = (
+    0.25  # una tensión >25 % fuera de la mediana del punto es un valor copiado o corrupto
+)
+COLUMNAS_TENSION = ("v_rs", "v_st", "v_rt")
 VARIABLE_DATOS = "AGENTE_DATOS_DIR"
 
 
@@ -52,6 +56,7 @@ class ReporteCarga:
     desde: pd.Timestamp
     hasta: pd.Timestamp
     puntos: tuple[str, ...]
+    valores_implausibles: int = 0
 
 
 def carpeta_datos() -> Path:
@@ -97,6 +102,7 @@ def normalizar(crudo: pd.DataFrame) -> tuple[pd.DataFrame, ReporteCarga]:
     df = df.assign(ts=_parsear_tiempo(df))
     df, ilegibles = _llevar_a_unidades_fisicas(df)
     df = df.drop(columns=["fecha", "hora", "p_raw", "q_raw"])
+    df, implausibles = _enmascarar_tensiones_implausibles(df)
     df, ceros_falsos = _marcar_ceros_falsos(df)
     df, duplicados = _unir_duplicados(df)
     df = df.sort_values(["punto", "ts"]).reset_index(drop=True)
@@ -106,6 +112,7 @@ def normalizar(crudo: pd.DataFrame) -> tuple[pd.DataFrame, ReporteCarga]:
         duplicados_eliminados=duplicados,
         ceros_falsos=ceros_falsos,
         valores_ilegibles=ilegibles,
+        valores_implausibles=implausibles,
         desde=df["ts"].min(),
         hasta=df["ts"].max(),
         puntos=tuple(sorted(df["punto"].unique())),
@@ -170,6 +177,23 @@ def _llevar_a_unidades_fisicas(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
         ilegibles += malos
     p_raw, q_raw = numeros.pop("p_raw"), numeros.pop("q_raw")
     return df.assign(kw=p_raw * p_a_kw, kvar=q_raw * q_a_kvar, **numeros), ilegibles
+
+
+def _enmascarar_tensiones_implausibles(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+    """Marca como faltante una tensión >25 % fuera de la mediana de su punto (valor copiado de otra columna).
+
+    Solo se tocan valores positivos: un cero es otro defecto (fila de relleno) y se trata aparte.
+    """
+    salida = df.copy()
+    total = 0
+    for columna in COLUMNAS_TENSION:
+        mediana = df.groupby("punto")[columna].transform(lambda s: s[s > 0].median())
+        fuera = (df[columna] > (1 + FRACCION_TENSION_IMPLAUSIBLE) * mediana) | (
+            (df[columna] > 0) & (df[columna] < (1 - FRACCION_TENSION_IMPLAUSIBLE) * mediana)
+        )
+        total += int(fuera.sum())
+        salida.loc[fuera, columna] = np.nan
+    return salida, total
 
 
 def _marcar_ceros_falsos(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
