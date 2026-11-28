@@ -1,0 +1,27 @@
+# Entornos y caches
+.venv/
+.venv-*/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# Secretos
+.env
+.env.*
+!.env.example
+
+# DATOS DE TERCEROS: nunca van al repositorio (el cliente entrega datos de un cliente real).
+# Se leen desde una carpeta externa indicada en AGENTE_DATOS_DIR.
+datos_cliente/
+datos_reales/
+*.dwg
+*.dxf
+*.pkl
+
+# Resultados locales
+salidas/
+.verificacion.json

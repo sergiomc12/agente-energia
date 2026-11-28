@@ -1,0 +1,50 @@
+# agente-energia — guía para quien trabaje en este repo
+
+Proyecto del hackathon HACK[CIS] UNI 2026 (track IA & Energía). Este archivo es la guía y el índice; el README explica el producto.
+
+## Reglas que no se negocian
+
+1. **Ningún dato de terceros en el repo.** El cliente entrega datos de un cliente real. Viven fuera del repo y se leen desde `AGENTE_DATOS_DIR`. El `.gitignore` bloquea `datos_cliente/`, `*.dwg`, `*.dxf`, `*.pkl` y `.env`. Ejemplos, pruebas y capturas usan solo datos sintéticos o anonimizados: **sin el nombre del cliente ni cifras de sus facturas**.
+2. **El modelo de lenguaje no calcula.** Las cifras salen de herramientas deterministas con pruebas. Lo que no se puede determinar se declara «no determinable».
+3. **Una funcionalidad existe cuando su prueba pasa.** `feature_list.json` + `scripts/verificar.py`; nadie marca nada a mano.
+4. **Pruebas primero** (rojo, verde, refactor) y cobertura de al menos 80 %.
+5. **Errores accionables:** todo mensaje de error lleva `ERROR` (qué pasó), `WHY` (por qué importa) y `FIX` (qué hacer).
+6. **Inmutabilidad:** las funciones devuelven datos nuevos y no modifican sus entradas.
+
+## Estructura
+
+```
+src/agente_energia/
+├── errores.py            # ErrorDatos: errores con formato ERROR / WHY / FIX
+├── modelos.py            # Hallazgo (pydantic): lo que una herramienta encontró + su evidencia
+├── datos/
+│   ├── esquema.py        # contrato del CSV, nombres canónicos, unidades por familia de aparato
+│   └── carga.py          # cargar_csv / normalizar: unidades, falsos ceros, duplicados
+├── herramientas/
+│   ├── energia.py        # incrementos de contador, energía por periodo, hora punta, demanda 15 min
+│   └── calidad.py        # huecos y lecturas físicamente imposibles
+└── sintetico/generador.py  # datos sintéticos multi-sede con verdad conocida
+tests/                    # una prueba por módulo + integridad de feature_list.json
+scripts/verificar.py      # estado de las funcionalidades
+```
+
+## Convenciones del dominio (validadas con datos reales del cliente)
+
+- **Unidades mezcladas por aparato.** En los analizadores «4000A» la potencia activa viene en **MW** y la reactiva en **kvar**; en los «600A Pinza», la activa en **kW** y la reactiva en **var**. Se normaliza todo a kW y kvar en `datos/esquema.py` (inferido de proporciones y cruzado con la potencia instalada del unifilar; el cliente aún debe confirmarlo).
+- **Falso cero:** una fila con el contador de energía en cero (cuando el punto normalmente tiene un valor mayor) es un dato perdido, no un reinicio ni un consumo nulo. Se marca como NaN; el contador acumulado recupera la energía a la fila siguiente.
+- **Contadores:** la energía se calcula por **incrementos** del contador acumulado, nunca como último menos primero. Las lecturas aisladas que rompen la monotonía y regresan (picos) se descartan (`quitar_glitches`); un descenso que se mantiene es un reinicio real. `energia_por_periodo` además limita cada incremento a 3 veces la potencia máxima del punto por el tiempo transcurrido.
+- **Huecos del contador:** la energía de un hueco se **reparte de forma uniforme** entre sus minutos (`incrementos_por_minuto`). Atribuirla a la fila posterior al hueco sesga el reparto punta / fuera de punta; `energia_hp_hfp` se niega a trabajar con incrementos que tengan huecos.
+- **Demanda de 15 min:** se etiqueta con el **final** del intervalo, igual que la factura. `demanda_maxima` informa cuántos intervalos se descartaron por falta de lecturas (el pico podría estar subestimado).
+- **Hora punta:** lunes a sábado de 18:00 a 23:00, **excluyendo los feriados nacionales** (la factura los cobra como fuera de punta; `CALENDARIO_2026`). Con esa regla la participación de energía en punta coincide con las facturas de un local real. Para otro año hay que dar otra lista de feriados.
+- **Lecturas imposibles:** kW mayor que kVA se evalúa **por día**, no con la mediana de todo el periodo (un error de un solo día quedaría oculto). Un punto sin lecturas evaluables es «no determinable» (`puntos_no_determinables`) y nunca debe presentarse como sano.
+- **Datos ilegibles:** fechas que no sean `AAAA-MM-DD HH:MM`, números ilegibles en más del 1 % de las filas (¿decimales con coma?), puntos sin nombre o un mismo punto con más de un tablero o dispositivo detienen la carga con un `ErrorDatos`. Un periodo sin ninguna lectura válida da NaN, nunca 0.
+- **El general suma más que sus hijos:** los medidores generales ven carga que ningún submedidor ve; nunca presentar la suma de submedidores como el total del local.
+
+## Cómo trabajar
+
+```powershell
+python -m pip install -e ".[dev]"
+python scripts/verificar.py --calidad
+```
+
+Commits con el formato `tipo: descripción` (feat, fix, refactor, docs, test, chore).
