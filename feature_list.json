@@ -1,0 +1,69 @@
+{
+  "descripcion": "Funcionalidades del proyecto. Una funcionalidad solo cuenta como VERIFICADA si sus pruebas pasan (scripts/verificar.py); nadie la marca a mano. 'prueba': null significa pendiente; si es una lista, deben pasar todas.",
+  "funcionalidades": [
+    {
+      "id": "F01",
+      "titulo": "Contrato del CSV: encabezados canónicos y unidades por familia de aparato (MW/kW, kvar/var)",
+      "prueba": ["tests/test_esquema.py"]
+    },
+    {
+      "id": "F02",
+      "titulo": "Carga y limpieza: duplicados del mismo minuto y falsos ceros (dato perdido codificado como cero)",
+      "prueba": ["tests/test_carga.py", "tests/test_carga_validaciones.py"]
+    },
+    {
+      "id": "F03",
+      "titulo": "Energía por periodo con contadores robustos, hora punta y demanda de 15 min con la convención de la factura",
+      "prueba": [
+        "tests/test_energia.py",
+        "tests/test_energia_punta.py",
+        "tests/test_energia_robusta.py"
+      ]
+    },
+    {
+      "id": "F04",
+      "titulo": "Calidad de datos: huecos y lecturas físicamente imposibles (kW > kVA)",
+      "prueba": ["tests/test_calidad.py", "tests/test_calidad_diaria.py"]
+    },
+    {
+      "id": "F05",
+      "titulo": "Datos sintéticos multi-sede con verdad conocida y los mismos defectos que el CSV real",
+      "prueba": ["tests/test_sintetico.py", "tests/test_sintetico_verdad.py"]
+    },
+    {
+      "id": "F06",
+      "titulo": "Lectura de recibos: PDF a JSON validado con reconciliación aritmética",
+      "prueba": null
+    },
+    {
+      "id": "F07",
+      "titulo": "Reactiva: exceso cobrado, origen por tablero y si los bancos de condensadores operan",
+      "prueba": null
+    },
+    {
+      "id": "F08",
+      "titulo": "Detección de anomalías (consumo nocturno, pico en hora punta, contador plano) contra la verdad conocida",
+      "prueba": null
+    },
+    {
+      "id": "F09",
+      "titulo": "Lectura del unifilar: cuadros de alimentadores desde DXF y cruce con las mediciones",
+      "prueba": null
+    },
+    {
+      "id": "F10",
+      "titulo": "Agente orquestador con verificador de cifras y revisor independiente",
+      "prueba": null
+    },
+    {
+      "id": "F11",
+      "titulo": "Interfaz web con panel de Evidencia",
+      "prueba": null
+    },
+    {
+      "id": "F12",
+      "titulo": "Arnés de evaluación: LLM solo frente a agente con herramientas frente a línea base estadística",
+      "prueba": null
+    }
+  ]
+}
