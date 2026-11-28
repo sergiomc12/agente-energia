@@ -10,6 +10,7 @@ Proyecto del hackathon HACK[CIS] UNI 2026 (track IA & Energía). Este archivo es
 4. **Pruebas primero** (rojo, verde, refactor) y cobertura de al menos 80 %.
 5. **Errores accionables:** todo mensaje de error lleva `ERROR` (qué pasó), `WHY` (por qué importa) y `FIX` (qué hacer).
 6. **Inmutabilidad:** las funciones devuelven datos nuevos y no modifican sus entradas.
+7. **El jurado probará con otros locales y datos propios.** Nada se codifica para el local de los datos de ejemplo: las unidades, el esquema, la jerarquía de medidores y los factores de escala se **infieren y validan** (F13, F14, F15), y lo que no se pueda determinar se declara «no determinable» en lugar de adivinar. Las convenciones de abajo se validaron con un solo local: son valores por defecto configurables, no verdades universales. Un extractor escrito a mano para un plano (como el de los cuadros de alimentadores) sirve de prototipo, no de producto.
 
 ## Estructura
 

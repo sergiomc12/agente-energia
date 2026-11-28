@@ -69,6 +69,16 @@
       "id": "F12",
       "titulo": "Arnés de evaluación: LLM solo frente a agente con herramientas frente a línea base estadística",
       "prueba": null
+    },
+    {
+      "id": "F14",
+      "titulo": "Robustez ante datos desconocidos: inferir las unidades de cada aparato con física (potencia frente a V·I, contador frente a la integral) y validar el esquema del CSV de otros locales con errores accionables",
+      "prueba": null
+    },
+    {
+      "id": "F15",
+      "titulo": "Unifilar genérico: extraer tablas y jerarquía de DWG, DXF, PDF o imagen, con modelo de visión de respaldo y degradación a «no determinable»",
+      "prueba": null
     }
   ]
 }
