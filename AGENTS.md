@@ -41,7 +41,8 @@ scripts/verificar.py      # estado de las funcionalidades
 - **Cadencia de muestreo:** los analizadores de 4000 A muestrean cada ~62 s, así que falta una etiqueta de minuto cada ~31 min. `resumen_huecos` separa esos huecos de un minuto (no son pérdida de datos) de las pérdidas reales (`minutos_perdidos`, huecos de 2 min o más). Sumar kW/60 por fila subestima la energía ~3 %: usar los contadores.
 - **Plausibilidad:** una tensión más de 25 % fuera de la mediana de su punto es un valor copiado de otra columna y se marca como faltante (`valores_implausibles` en el reporte de carga).
 - **Datos ilegibles:** fechas que no sean `AAAA-MM-DD HH:MM`, números ilegibles en más del 1 % de las filas (¿decimales con coma?), puntos sin nombre o un mismo punto con más de un tablero o dispositivo detienen la carga con un `ErrorDatos`. Un periodo sin ninguna lectura válida da NaN, nunca 0.
-- **El general suma más que sus hijos:** los medidores generales ven carga que ningún submedidor ve; nunca presentar la suma de submedidores como el total del local.
+- **El general debería sumar más que sus hijos, y no siempre lo hace:** un medidor general ve carga que ningún submedidor ve, así que si un padre marca menos que sus hijos medidos el padre está mal calibrado (no hay «carga sin medir» que lo explique). Nunca presentar la suma de submedidores como el total del local, ni sumar medidores que están uno aguas abajo del otro.
+- **El total del local se concilia contra la factura, no se da por la suma de los medidores.** En los datos del cliente, `factura ≈ Tablero 2 + f × Tablero 1` con un factor f > 1 (el medidor de Tablero 1 marca aproximadamente la mitad y Tablero E cuelga de Tablero 1) reproduce energía, demanda y participación en punta con errores de pocos por ciento. Cualquier factor de escala se declara como **estimado**, con su evidencia y su causa probable sin verificar (F13).
 
 ## Cómo trabajar
 

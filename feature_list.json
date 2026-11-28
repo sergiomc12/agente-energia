@@ -61,6 +61,11 @@
       "prueba": null
     },
     {
+      "id": "F13",
+      "titulo": "Conciliación contra la factura: estimar un factor de escala por medidor (total = suma de factor x medidor) y declarar la causa probable",
+      "prueba": null
+    },
+    {
       "id": "F12",
       "titulo": "Arnés de evaluación: LLM solo frente a agente con herramientas frente a línea base estadística",
       "prueba": null
