@@ -63,7 +63,7 @@
     {
       "id": "F13",
       "titulo": "Conciliación contra la factura: estimar un factor de escala por medidor (total = suma de factor x medidor) y declarar la causa probable",
-      "prueba": null
+      "prueba": ["tests/test_conciliacion.py", "tests/test_conciliacion_robustez.py"]
     },
     {
       "id": "F12",
@@ -72,7 +72,18 @@
     },
     {
       "id": "F14",
-      "titulo": "Robustez ante datos desconocidos: inferir las unidades de cada aparato con física (potencia frente a V·I, contador frente a la integral) y validar el esquema del CSV de otros locales con errores accionables",
+      "titulo": "Robustez ante datos desconocidos: inferir con física las unidades de cada aparato (potencia frente a V·I, contador frente a la integral) y la cadencia de muestreo, avisando cuando la regla por nombre difiere de los datos",
+      "prueba": [
+        "tests/test_unidades.py",
+        "tests/test_unidades_casos_limite.py",
+        "tests/test_cadencia.py",
+        "tests/test_cadencia_casos_limite.py",
+        "tests/test_carga_unidades.py"
+      ]
+    },
+    {
+      "id": "F16",
+      "titulo": "Esquemas de CSV de otros locales: encabezados con unidades, columnas alternativas y marca de tiempo única, con errores accionables",
       "prueba": null
     },
     {

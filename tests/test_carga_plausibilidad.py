@@ -8,9 +8,7 @@ from tests.conftest import DISP_600A, fila
 
 def filas_con_tension(n=60):
     return [
-        fila(
-            "2026-04-01", f"{i // 60:02d}:{i % 60:02d}", "Tablero A2", DISP_600A, p=30.0, q=-5000.0, kwh=100.0 + i
-        )
+        fila("2026-04-01", f"{i // 60:02d}:{i % 60:02d}", "Tablero A2", DISP_600A, p=30.0, q=-5000.0, kwh=100.0 + i)
         for i in range(n)
     ]
 
@@ -34,6 +32,4 @@ def test_la_mascara_no_modifica_potencia_ni_contadores(crudo):
     filas = filas_con_tension()
     filas[10]["Voltaje entre RS"] = 4749.9
     salida, _ = normalizar(crudo(filas))
-    assert salida.loc[10, "kw"] == pytest.approx(30.0) and salida.loc[10, "kwh_adelante"] == pytest.approx(
-        110.0
-    )
+    assert salida.loc[10, "kw"] == pytest.approx(30.0) and salida.loc[10, "kwh_adelante"] == pytest.approx(110.0)

@@ -60,18 +60,14 @@ def test_normalizar_marca_como_faltante_la_fila_con_contador_en_cero(crudo):
 
 
 def test_normalizar_respeta_ceros_legitimos_con_contador_vigente(crudo):
-    df = crudo(
-        [fila("2026-04-01", f"00:0{i}", "Chiller 1", DISP_4000A, p=0.0, q=0.0, kwh=100.0) for i in range(3)]
-    )
+    df = crudo([fila("2026-04-01", f"00:0{i}", "Chiller 1", DISP_4000A, p=0.0, q=0.0, kwh=100.0) for i in range(3)])
     salida, reporte = normalizar(df)
     assert (salida.kw == 0.0).all()
     assert reporte.ceros_falsos == 0
 
 
 def test_normalizar_no_marca_ceros_si_el_contador_siempre_fue_cero(crudo):
-    df = crudo(
-        [fila("2026-04-01", f"00:0{i}", "Medidor nuevo", DISP_4000A, p=0.0, q=0.0, kwh=0.0) for i in range(3)]
-    )
+    df = crudo([fila("2026-04-01", f"00:0{i}", "Medidor nuevo", DISP_4000A, p=0.0, q=0.0, kwh=0.0) for i in range(3)])
     _, reporte = normalizar(df)
     assert reporte.ceros_falsos == 0
 

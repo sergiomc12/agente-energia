@@ -5,12 +5,14 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from agente_energia.cadencia import cadencia_del_conjunto, inferir_cadencia
 from agente_energia.modelos import Hallazgo
 
 HUECO_LARGO_MIN = 60
 CORRIENTE_MINIMA_A = 20.0
 UMBRAL_P_SOBRE_KVA = 1.05
-MIN_FILAS_P_KVA = 60  # lecturas válidas necesarias para opinar sobre un punto o un día
+MIN_MINUTOS_P_KVA = 60  # minutos de lecturas válidas necesarios para opinar sobre un punto o un día
+MIN_FILAS_PISO = 4  # con cadencias largas, nunca opinar con menos de estas lecturas
 FRACCION_FASE_BAJA = 0.3  # una fase por debajo de esta fracción de la mediana de las tres está «muerta»
 FRACCION_FILAS_FASE_MUERTA = 0.5  # y debe estarlo en al menos esta parte de las filas con carga
 FASES = {"i_r": "R", "i_s": "S", "i_t": "T"}
@@ -26,29 +28,37 @@ class ResumenHuecos:
     # Un analizador que muestrea cada ~62 s deja una etiqueta de minuto sin fila cada 31 min: esos huecos
     # de un minuto NO son pérdida de datos (el contador acumulado sigue cuadrando). Las pérdidas reales
     # son los huecos de 2 o más minutos.
-    huecos_de_un_minuto: int = 0
+    huecos_de_un_minuto: int = 0  # huecos de una sola muestra (de una cadencia, sea de 1, 5 o 15 min)
     minutos_perdidos: int = 0
     pct_perdido: float = 0.0
+    cadencia_min: float = 1.0
 
 
 def resumen_huecos(indice: pd.DatetimeIndex, largo_min: int = HUECO_LARGO_MIN) -> ResumenHuecos:
-    """Describe los minutos que faltan entre lecturas de un punto, separando cadencia de pérdida real."""
-    tiempos = pd.Series(indice).sort_values()
+    """Describe los minutos que faltan entre lecturas de un punto, separando cadencia de pérdida real.
+
+    La cadencia se infiere de los propios datos (1 minuto, 5, 15...): un hueco es un salto de más de una vez y
+    media la cadencia, y se mide en minutos. Un hueco de una sola muestra es cadencia, no pérdida real.
+    """
+    tiempos = pd.Series(indice).dropna().drop_duplicates().sort_values()
     if len(tiempos) < 2:
         return ResumenHuecos(0, 0, 0, 0, 0.0)
     pasos = tiempos.diff().dt.total_seconds().div(60).iloc[1:]
-    faltantes = (pasos[pasos > 1] - 1).round().astype(int)
-    esperado = (tiempos.iloc[-1] - tiempos.iloc[0]).total_seconds() / 60 + 1
-    perdidos = int(faltantes[faltantes >= 2].sum())
+    cadencia = inferir_cadencia(tiempos)
+    muestras = ((pasos / cadencia).round() - 1)[pasos > 1.5 * cadencia].astype(int)
+    minutos = muestras * cadencia
+    esperado = (tiempos.iloc[-1] - tiempos.iloc[0]).total_seconds() / 60 + cadencia
+    perdidos = float(minutos[muestras >= 2].sum())
     return ResumenHuecos(
-        n_huecos=len(faltantes),
-        minutos_faltantes=int(faltantes.sum()),
-        huecos_largos=int((faltantes >= largo_min).sum()),
-        maximo_min=int(faltantes.max()) if len(faltantes) else 0,
-        pct_faltante=100 * float(faltantes.sum()) / esperado,
-        huecos_de_un_minuto=int((faltantes == 1).sum()),
-        minutos_perdidos=perdidos,
+        n_huecos=len(muestras),
+        minutos_faltantes=int(round(minutos.sum())),
+        huecos_largos=int((minutos >= largo_min).sum()),
+        maximo_min=int(round(minutos.max())) if len(muestras) else 0,
+        pct_faltante=100 * float(minutos.sum()) / esperado,
+        huecos_de_un_minuto=int((muestras == 1).sum()),
+        minutos_perdidos=int(round(perdidos)),
         pct_perdido=100 * perdidos / esperado,
+        cadencia_min=cadencia,
     )
 
 
@@ -80,21 +90,33 @@ def relacion_p_kva_diaria(df: pd.DataFrame, corriente_min: float = CORRIENTE_MIN
     return pd.DataFrame({"relacion": grupos.median(), "n_validas": grupos.count()}).reset_index()
 
 
-def puntos_no_determinables(df: pd.DataFrame, min_filas: int = MIN_FILAS_P_KVA) -> list[str]:
-    """Puntos con muy pocas lecturas evaluables: no se sabe si están sanos y no deben figurar como tales."""
+def filas_minimas(df: pd.DataFrame) -> int:
+    """Lecturas válidas necesarias para opinar: una hora de datos, adaptada a la cadencia (mínimo 4)."""
+    return max(MIN_FILAS_PISO, round(MIN_MINUTOS_P_KVA / cadencia_del_conjunto(df)))
+
+
+def puntos_no_determinables(df: pd.DataFrame, min_filas: int | None = None) -> list[str]:
+    """Puntos con muy pocas lecturas evaluables: no se sabe si están sanos y no deben figurar como tales.
+
+    `min_filas` por defecto equivale a una hora de datos según la cadencia inferida.
+    """
+    minimo = filas_minimas(df) if min_filas is None else min_filas
     validas = _relacion_por_fila(df, CORRIENTE_MINIMA_A).groupby(df["punto"]).count()
-    return sorted(str(p) for p, n in validas.items() if n < min_filas)
+    return sorted(str(p) for p, n in validas.items() if n < minimo)
 
 
 def hallazgos_p_kva(
-    df: pd.DataFrame, umbral: float = UMBRAL_P_SOBRE_KVA, min_filas: int = MIN_FILAS_P_KVA
+    df: pd.DataFrame, umbral: float = UMBRAL_P_SOBRE_KVA, min_filas: int | None = None
 ) -> list[Hallazgo]:
     """Un hallazgo por tramo de días consecutivos en que la potencia aparente medida superó a la calculada.
 
-    Se evalúa por día: una mediana de todo el periodo ocultaría un error que dura un solo día.
+    Se evalúa por día: una mediana de todo el periodo ocultaría un error que dura un solo día. `min_filas`
+    por defecto equivale a una hora de datos según la cadencia inferida (no se exige lo mismo a datos de
+    15 minutos que a datos de un minuto).
     """
+    minimo = filas_minimas(df) if min_filas is None else min_filas
     diaria = relacion_p_kva_diaria(df)
-    malos = diaria[(diaria["n_validas"] >= min_filas) & (diaria["relacion"] > umbral)]
+    malos = diaria[(diaria["n_validas"] >= minimo) & (diaria["relacion"] > umbral)]
     hallazgos = []
     for punto, dias in malos.sort_values("dia").groupby("punto"):
         tramo = (dias["dia"].diff() != pd.Timedelta(days=1)).cumsum()
@@ -122,12 +144,14 @@ def hallazgos_p_kva(
 
 
 def hallazgos_fase_muerta(
-    df: pd.DataFrame, corriente_min: float = CORRIENTE_MINIMA_A, min_filas: int = MIN_FILAS_P_KVA
+    df: pd.DataFrame, corriente_min: float = CORRIENTE_MINIMA_A, min_filas: int | None = None
 ) -> list[Hallazgo]:
     """Un hallazgo por punto en que una fase mide casi cero corriente mientras las otras dos llevan carga.
 
     Las corrientes fantasma de una sola fase con el equipo parado (kW <= 0) no cuentan: no hay carga.
+    `min_filas` por defecto equivale a una hora de datos según la cadencia inferida.
     """
+    minimo = filas_minimas(df) if min_filas is None else min_filas
     columnas = list(FASES)
     corrientes = df[columnas]
     mediana = corrientes.median(axis=1)
@@ -142,7 +166,7 @@ def hallazgos_fase_muerta(
     for punto, grupo in df.groupby("punto"):
         n_carga = int(con_carga[grupo.index].sum())
         n_muerta = int(muerta[grupo.index].sum())
-        if n_carga < min_filas or n_muerta / n_carga < FRACCION_FILAS_FASE_MUERTA:
+        if n_carga < minimo or n_muerta / n_carga < FRACCION_FILAS_FASE_MUERTA:
             continue
         filas_muertas = grupo.index[muerta[grupo.index].to_numpy()]
         columna = corrientes.loc[filas_muertas].idxmin(axis=1).mode().iloc[0]

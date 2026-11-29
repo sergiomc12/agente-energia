@@ -13,8 +13,7 @@ from tests.conftest import COLUMNAS_CRUDAS
 
 def test_normalizar_nombre_quita_tildes_mayusculas_y_espacios_repetidos():
     assert (
-        normalizar_nombre("  Consumo de energía  activa HACIA adelante ")
-        == "consumo de energia activa hacia adelante"
+        normalizar_nombre("  Consumo de energía  activa HACIA adelante ") == "consumo de energia activa hacia adelante"
     )
 
 

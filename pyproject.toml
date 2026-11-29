@@ -32,7 +32,7 @@ addopts = "-q -p no:asyncio"
 source = ["agente_energia"]
 
 [tool.ruff]
-line-length = 110
+line-length = 120
 target-version = "py311"
 
 [tool.ruff.lint]

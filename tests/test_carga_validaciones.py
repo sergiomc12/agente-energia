@@ -9,9 +9,7 @@ from tests.conftest import DISP_600A, DISP_4000A, fila
 
 def filas_validas(n=200, **extra):
     return [
-        fila(
-            "2026-04-01", f"{i // 60:02d}:{i % 60:02d}", "A", DISP_4000A, p=0.1, q=1.0, kwh=100.0 + i, **extra
-        )
+        fila("2026-04-01", f"{i // 60:02d}:{i % 60:02d}", "A", DISP_4000A, p=0.1, q=1.0, kwh=100.0 + i, **extra)
         for i in range(n)
     ]
 

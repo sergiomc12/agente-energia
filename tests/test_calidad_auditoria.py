@@ -72,9 +72,7 @@ def test_una_corriente_fantasma_de_una_sola_fase_sin_carga_no_es_fase_muerta():
 
 def test_una_fase_baja_solo_un_rato_no_es_fase_muerta():
     sano = trifasico(30.0, 5.0, (50.0, 52.0, 49.0), n=150)
-    roto = trifasico(30.0, 5.0, (50.0, 52.0, 0.5), n=50).assign(
-        ts=pd.date_range("2026-04-02", periods=50, freq="min")
-    )
+    roto = trifasico(30.0, 5.0, (50.0, 52.0, 0.5), n=50).assign(ts=pd.date_range("2026-04-02", periods=50, freq="min"))
     assert hallazgos_fase_muerta(pd.concat([sano, roto], ignore_index=True)) == []
 
 
@@ -84,10 +82,11 @@ def test_pocas_filas_con_carga_no_bastan_para_un_hallazgo():
 
 def test_los_huecos_de_un_minuto_se_separan_de_las_perdidas_reales():
     # cadencia de ~62 s: falta una etiqueta de minuto de vez en cuando; eso no es pérdida de datos
-    minutos = [0, 2, 4, 5, 6, 10]  # huecos de 1, 1 y 3 minutos
+    minutos = [m for m in range(61) if m not in (10, 20, 30, 31, 32)]  # huecos de 1, 1 y 3 minutos
     indice = pd.DatetimeIndex([pd.Timestamp("2026-04-01") + pd.Timedelta(minutes=m) for m in minutos])
     resumen = resumen_huecos(indice)
+    assert resumen.cadencia_min == 1.0
     assert resumen.n_huecos == 3 and resumen.minutos_faltantes == 5
     assert resumen.huecos_de_un_minuto == 2
     assert resumen.minutos_perdidos == 3
-    assert resumen.pct_perdido == pytest.approx(100 * 3 / 11)
+    assert resumen.pct_perdido == pytest.approx(100 * 3 / 61)
