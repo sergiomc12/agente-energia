@@ -1,0 +1,318 @@
+"""Servidor HTTP de la interfaz, solo con la biblioteca estándar.
+
+Escucha en 127.0.0.1: maneja datos de un cliente y no debe exponerse a la red. Defensas: solo se sirven tres
+archivos estáticos con nombre fijo; el `Host` y el `Origin` deben ser locales (contra DNS rebinding y páginas de
+otro origen); las escrituras exigen exactamente `application/json` y un `Content-Length` numérico acotado; las
+conexiones que no terminan su petición se cortan por tiempo; hay un tope de conexiones simultáneas; el puerto no se
+comparte con otros programas; y todas las respuestas, también las de error de la biblioteca, llevan cabeceras de
+seguridad.
+"""
+
+import contextlib
+import json
+import re
+import socket
+import threading
+from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from agente_energia.web.trabajos import ErrorOcupado, GestorDeTrabajos
+
+HOST_POR_DEFECTO = "127.0.0.1"
+PUERTO_POR_DEFECTO = 8765
+MAX_CUERPO_BYTES = 8192
+MAX_DESCARTE_BYTES = 65536  # lo que se lee y tira antes de rechazar, para que el cliente reciba la respuesta
+TIEMPO_DE_ESPERA_S = 15.0
+TIEMPO_DE_VACIADO_S = 0.15  # lo que se espera a que llegue la petición de un cliente al que se le dice 503
+MAX_CONEXIONES = 32
+HOSTS_LOCALES = {"127.0.0.1", "localhost", "[::1]"}
+ESTATICOS = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/estilos.css": ("estilos.css", "text/css; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+}
+RUTA_ANALISIS = re.compile(r"^/api/analisis/([0-9a-f]{12})$")
+LARGO_VALIDO = re.compile(r"\d{1,9}")
+CABECERAS_DE_SEGURIDAD = {
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; "
+        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Cross-Origin-Opener-Policy": "same-origin",
+}
+
+
+def _error(que: str, por_que: str, arreglo: str) -> dict:
+    return {"error": f"ERROR: {que}\nWHY: {por_que}\nFIX: {arreglo}"}
+
+
+_CUERPO_503 = json.dumps(
+    _error("demasiadas conexiones a la vez.", "el servidor atiende pocas a la vez.", "reintentar en unos segundos.")
+).encode("ascii")
+RESPUESTA_503 = (
+    b"HTTP/1.0 503 Service Unavailable\r\nContent-Type: application/json\r\n"
+    + f"Content-Length: {len(_CUERPO_503)}\r\nConnection: close\r\n\r\n".encode("ascii")
+    + _CUERPO_503
+)
+
+
+def _host_y_puerto(autoridad: str) -> tuple[str, str]:
+    autoridad = autoridad.strip().lower()
+    if autoridad.endswith("]") or ":" not in autoridad:
+        return autoridad, ""
+    nombre, _, puerto = autoridad.rpartition(":")
+    return nombre, puerto
+
+
+class _Manejador(BaseHTTPRequestHandler):
+    server_version = "AgenteEnergia"
+    sys_version = ""
+    timeout = TIEMPO_DE_ESPERA_S  # una conexión que no termina su petición se corta: no ocupa un hilo para siempre
+
+    def log_message(self, formato, *args):  # el registro por defecto va a stderr y ensucia la demo
+        pass
+
+    # --- respuestas ---
+
+    def end_headers(self) -> None:
+        """Toda respuesta lleva las cabeceras de seguridad, incluidos los errores que genera la biblioteca."""
+        for nombre, valor in CABECERAS_DE_SEGURIDAD.items():
+            self.send_header(nombre, valor)
+        super().end_headers()
+
+    def _responder(self, estado: int, cuerpo: bytes, tipo: str) -> None:
+        self.send_response(estado)
+        self.send_header("Content-Type", tipo)
+        self.send_header("Content-Length", str(len(cuerpo)))
+        self.end_headers()
+        self.wfile.write(cuerpo)
+
+    def _json(self, estado: int, datos: object) -> None:
+        try:
+            cuerpo = json.dumps(datos, ensure_ascii=True, allow_nan=False).encode("ascii")
+        except (TypeError, ValueError):
+            estado = 500
+            cuerpo = json.dumps(
+                _error("no se pudo armar la respuesta.", "contenía un valor que no es JSON.", "repetir el análisis.")
+            ).encode("ascii")
+        self._responder(estado, cuerpo, "application/json; charset=utf-8")
+
+    def _largo_del_cuerpo(self) -> int | None:
+        """El Content-Length, o None si no es un número entero corto (no se confía en nada más)."""
+        valor = (self.headers.get("Content-Length") or "0").strip()
+        return int(valor) if LARGO_VALIDO.fullmatch(valor) else None
+
+    def _descartar_cuerpo(self) -> None:
+        """Lee y tira el cuerpo no usado: si se cierra con datos pendientes, Windows aborta la conexión del cliente."""
+        largo = self._largo_del_cuerpo() or 0
+        with contextlib.suppress(OSError):
+            self.rfile.read(min(largo, MAX_DESCARTE_BYTES))
+        self.close_connection = True
+
+    # --- quién puede preguntar ---
+
+    def _host_valido(self) -> bool:
+        nombre, puerto = _host_y_puerto(self.headers.get("Host") or "")
+        return nombre in HOSTS_LOCALES and puerto in ("", str(self.server.server_address[1]))
+
+    def _origen_valido(self) -> bool:
+        origen = self.headers.get("Origin")
+        if origen is None:
+            return self.headers.get("Sec-Fetch-Site", "same-origin") != "cross-site"
+        partes = urlsplit(origen)
+        nombre, puerto = _host_y_puerto(f"[{partes.hostname}]" if ":" in (partes.hostname or "") else partes.netloc)
+        return (
+            partes.scheme == "http"
+            and nombre in HOSTS_LOCALES
+            and puerto in ("", str(self.server.server_address[1]))
+            and "@" not in partes.netloc
+        )
+
+    def _rechazar_si_no_es_local(self) -> bool:
+        if self._host_valido() and self._origen_valido():
+            return False
+        self._json(
+            403,
+            _error(
+                "el Host o el Origin de la petición no son locales.",
+                "el servidor solo atiende a esta página desde la propia máquina para que otra página no lea los datos.",
+                "abrir la interfaz desde http://127.0.0.1:<puerto>.",
+            ),
+        )
+        return True
+
+    # --- GET ---
+
+    def do_GET(self):  # noqa: N802
+        if self._rechazar_si_no_es_local():
+            return
+        ruta = urlsplit(self.path).path
+        if ruta in ESTATICOS:
+            return self._servir_estatico(ruta)
+        if ruta == "/api/local":
+            return self._json(200, self.server.info_local())
+        if ruta == "/api/estado":
+            return self._json(200, self.server.estado)
+        coincide = RUTA_ANALISIS.match(ruta)
+        if coincide:
+            trabajo = self.server.gestor.consultar(coincide.group(1))
+            if trabajo is not None:
+                return self._json(200, trabajo)
+        self._json(
+            404, _error("no existe esa ruta.", "solo hay tres archivos y la API.", "volver a la página principal.")
+        )
+
+    def _servir_estatico(self, ruta: str) -> None:
+        nombre, tipo = ESTATICOS[ruta]
+        archivo = Path(self.server.carpeta_estatica) / nombre
+        try:
+            cuerpo = archivo.read_bytes()
+        except OSError:
+            return self._json(
+                404, _error("falta un archivo de la interfaz.", f"no se encontró {nombre}.", "reinstalar el paquete.")
+            )
+        self._responder(200, cuerpo, tipo)
+
+    # --- POST ---
+
+    def do_POST(self):  # noqa: N802
+        if not (self._host_valido() and self._origen_valido()):
+            self._descartar_cuerpo()
+        if self._rechazar_si_no_es_local():
+            return
+        if urlsplit(self.path).path != "/api/analisis":
+            self._descartar_cuerpo()
+            return self._json(
+                404, _error("no existe esa ruta.", "solo se puede enviar a /api/analisis.", "corregir la URL.")
+            )
+        tipo = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if tipo != "application/json":
+            self._descartar_cuerpo()
+            return self._json(
+                415,
+                _error(
+                    "el contenido debe ser JSON.",
+                    "la API solo entiende JSON.",
+                    "enviar Content-Type: application/json.",
+                ),
+            )
+        largo = self._largo_del_cuerpo()
+        if largo is None:
+            self.close_connection = True
+            return self._json(
+                400,
+                _error(
+                    "el Content-Length no es un número entero positivo.",
+                    "sin saber cuánto leer no se puede atender la petición.",
+                    "enviar un Content-Length numérico.",
+                ),
+            )
+        if largo > MAX_CUERPO_BYTES:
+            self._descartar_cuerpo()
+            return self._json(
+                413,
+                _error(
+                    "el cuerpo es demasiado grande.",
+                    f"el tope es {MAX_CUERPO_BYTES} bytes.",
+                    "enviar una pregunta corta.",
+                ),
+            )
+        pregunta = self._leer_pregunta(self.rfile.read(largo))
+        if pregunta is None:
+            return
+        try:
+            id_ = self.server.gestor.iniciar(pregunta)
+        except ErrorOcupado as error:
+            return self._json(429, {"error": str(error)})
+        except ValueError as error:
+            return self._json(400, {"error": str(error)})
+        self._json(202, {"id": id_})
+
+    def _leer_pregunta(self, cuerpo: bytes) -> str | None:
+        try:
+            datos = json.loads(cuerpo)
+        except (ValueError, RecursionError):  # JSONDecodeError y UnicodeDecodeError son ValueError
+            datos = None
+        if isinstance(datos, dict) and isinstance(datos.get("pregunta"), str):
+            return datos["pregunta"]
+        self._json(
+            400,
+            _error(
+                'el cuerpo debe ser un JSON como {"pregunta": "..."}.',
+                "sin una pregunta de texto no hay nada que analizar.",
+                "enviar un objeto JSON con la clave «pregunta».",
+            ),
+        )
+        return None
+
+    def _no_permitido(self):
+        self._descartar_cuerpo()
+        self._json(405, _error("método no permitido.", "la API solo usa GET y POST.", "usar GET o POST."))
+
+    do_PUT = do_DELETE = do_PATCH = _no_permitido
+
+
+class _Servidor(ThreadingHTTPServer):
+    """Un hilo por conexión con tope, y un puerto que ningún otro programa puede compartir."""
+
+    allow_reuse_address = False
+
+    def __init__(self, direccion, manejador, max_conexiones: int):
+        self._cupos = threading.BoundedSemaphore(max_conexiones)
+        super().__init__(direccion, manejador)
+
+    def server_bind(self) -> None:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):  # Windows: otro socket con SO_REUSEADDR no puede quitarnos el puerto
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+    def process_request(self, request, client_address) -> None:
+        if not self._cupos.acquire(blocking=False):
+            self._rechazar_por_exceso(request)
+            return
+        super().process_request(request, client_address)
+
+    def handle_error(self, request, client_address) -> None:
+        """Un cliente que se cae a mitad de petición no debe imprimir trazas con rutas locales en la consola."""
+
+    def _rechazar_por_exceso(self, request) -> None:
+        """503 y cierre ordenado: se vacía lo que el cliente ya mandó, porque cerrar con datos sin leer hace que
+        Windows reinicie la conexión y el cliente pierda la respuesta."""
+        with contextlib.suppress(OSError):
+            request.settimeout(TIEMPO_DE_VACIADO_S)
+            request.sendall(RESPUESTA_503)
+            request.shutdown(socket.SHUT_WR)
+            request.recv(MAX_DESCARTE_BYTES)
+        self.shutdown_request(request)
+
+    def process_request_thread(self, request, client_address) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._cupos.release()
+
+
+def crear_servidor(
+    gestor: GestorDeTrabajos,
+    info_local: Callable[[], dict],
+    estado: dict,
+    carpeta_estatica: str | Path | None = None,
+    host: str = HOST_POR_DEFECTO,
+    puerto: int = PUERTO_POR_DEFECTO,
+    tiempo_de_espera_s: float = TIEMPO_DE_ESPERA_S,
+    max_conexiones: int = MAX_CONEXIONES,
+) -> ThreadingHTTPServer:
+    """Crea el servidor sin arrancarlo (`serve_forever` lo arranca). Con `puerto=0` el sistema elige uno libre."""
+    manejador = type("ManejadorLocal", (_Manejador,), {"timeout": tiempo_de_espera_s})
+    servidor = _Servidor((host, puerto), manejador, max_conexiones)
+    servidor.gestor = gestor
+    servidor.info_local = info_local
+    servidor.estado = estado
+    servidor.carpeta_estatica = Path(carpeta_estatica) if carpeta_estatica else Path(__file__).parent / "estatico"
+    return servidor

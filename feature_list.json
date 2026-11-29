@@ -4,12 +4,17 @@
     {
       "id": "F01",
       "titulo": "Contrato del CSV: encabezados canónicos y unidades por familia de aparato (MW/kW, kvar/var)",
-      "prueba": ["tests/test_esquema.py"]
+      "prueba": [
+        "tests/test_esquema.py"
+      ]
     },
     {
       "id": "F02",
       "titulo": "Carga y limpieza: duplicados del mismo minuto y falsos ceros (dato perdido codificado como cero)",
-      "prueba": ["tests/test_carga.py", "tests/test_carga_validaciones.py"]
+      "prueba": [
+        "tests/test_carga.py",
+        "tests/test_carga_validaciones.py"
+      ]
     },
     {
       "id": "F03",
@@ -23,27 +28,55 @@
     {
       "id": "F04",
       "titulo": "Calidad de datos: huecos y lecturas físicamente imposibles (kW > kVA)",
-      "prueba": ["tests/test_calidad.py", "tests/test_calidad_diaria.py", "tests/test_calidad_robustez.py"]
+      "prueba": [
+        "tests/test_calidad.py",
+        "tests/test_calidad_diaria.py",
+        "tests/test_calidad_robustez.py"
+      ]
     },
     {
       "id": "F05",
       "titulo": "Datos sintéticos multi-sede con verdad conocida y los mismos defectos que el CSV real",
-      "prueba": ["tests/test_sintetico.py", "tests/test_sintetico_verdad.py"]
+      "prueba": [
+        "tests/test_sintetico.py",
+        "tests/test_sintetico_verdad.py"
+      ]
     },
     {
       "id": "F06",
       "titulo": "Lectura de recibos: PDF a JSON validado con reconciliación aritmética",
-      "prueba": null
+      "prueba": [
+        "tests/test_recibos.py",
+        "tests/test_recibos_citas.py",
+        "tests/test_recibos_extraccion.py",
+        "tests/test_recibos_reconciliacion.py",
+        "tests/test_recibos_revision.py"
+      ]
     },
     {
       "id": "F07",
       "titulo": "Reactiva: exceso cobrado, origen por tablero y si los bancos de condensadores operan",
-      "prueba": null
+      "prueba": [
+        "tests/test_reactiva.py",
+        "tests/test_reactiva_banco.py",
+        "tests/test_reactiva_simulador.py",
+        "tests/test_reactiva_sintetico.py",
+        "tests/test_reactiva_total.py",
+        "tests/test_ahorro.py",
+        "tests/test_ahorro_formato.py"
+      ]
     },
     {
       "id": "F08",
       "titulo": "Detección de anomalías (consumo nocturno, pico en hora punta, contador plano) contra la verdad conocida",
-      "prueba": null
+      "prueba": [
+        "tests/test_anomalias.py",
+        "tests/test_anomalias_casos_limite.py",
+        "tests/test_anomalias_conjunto.py",
+        "tests/test_anomalias_revision.py",
+        "tests/test_anomalias_sintetico.py",
+        "tests/test_emparejar.py"
+      ]
     },
     {
       "id": "F09",
@@ -53,17 +86,42 @@
     {
       "id": "F10",
       "titulo": "Agente orquestador con verificador de cifras y revisor independiente",
-      "prueba": null
+      "prueba": [
+        "tests/test_agente_bucle.py",
+        "tests/test_agente_catalogo.py",
+        "tests/test_agente_catalogo_acciones.py",
+        "tests/test_agente_cliente.py",
+        "tests/test_agente_cliente_seguridad.py",
+        "tests/test_agente_endurecimiento.py",
+        "tests/test_agente_flujo.py",
+        "tests/test_agente_flujo_endurecimiento.py",
+        "tests/test_agente_registro.py",
+        "tests/test_agente_revisor.py",
+        "tests/test_agente_verificador.py",
+        "tests/test_agente_verificador_alcance.py",
+        "tests/test_agente_verificador_robustez.py",
+        "tests/test_agente_verificador_seguridad.py"
+      ]
     },
     {
       "id": "F11",
       "titulo": "Interfaz web con panel de Evidencia",
-      "prueba": null
+      "prueba": [
+        "tests/test_web_aplicacion.py",
+        "tests/test_web_configuracion.py",
+        "tests/test_web_endurecimiento.py",
+        "tests/test_web_main.py",
+        "tests/test_web_servidor.py",
+        "tests/test_web_trabajos.py"
+      ]
     },
     {
       "id": "F13",
       "titulo": "Conciliación contra la factura: estimar un factor de escala por medidor (total = suma de factor x medidor) y declarar la causa probable",
-      "prueba": ["tests/test_conciliacion.py", "tests/test_conciliacion_robustez.py"]
+      "prueba": [
+        "tests/test_conciliacion.py",
+        "tests/test_conciliacion_robustez.py"
+      ]
     },
     {
       "id": "F12",
@@ -84,7 +142,17 @@
     {
       "id": "F16",
       "titulo": "Esquemas de CSV de otros locales: encabezados con unidades, columnas alternativas y marca de tiempo única, con errores accionables",
-      "prueba": null
+      "prueba": [
+        "tests/test_esquema_flexible.py",
+        "tests/test_esquema_flexible_casos_limite.py",
+        "tests/test_esquema_flexible_columnas.py",
+        "tests/test_esquema_flexible_equivalencia.py",
+        "tests/test_esquema_flexible_tiempo.py",
+        "tests/test_esquema_flexible_unidades.py",
+        "tests/test_lectura.py",
+        "tests/test_lectura_casos_limite.py",
+        "tests/test_lectura_equivalencia.py"
+      ]
     },
     {
       "id": "F15",
