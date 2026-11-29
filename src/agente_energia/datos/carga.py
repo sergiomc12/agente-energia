@@ -1,28 +1,44 @@
 """Carga del CSV de consumo y limpieza de sus defectos conocidos.
 
 Defectos observados en los datos del cliente y cómo se tratan:
-- Potencia con escala distinta según el aparato -> se lleva todo a kW y kvar (ver esquema.REGLAS).
+- Potencia con escala distinta según el aparato -> las unidades se INFIEREN de los datos con física
+  (datos/unidades.py); la regla por nombre de aparato (esquema.REGLAS) solo es un respaldo.
 - Filas con la medición completa en cero y el contador de energía en cero: es un dato perdido
   codificado como cero (el contador vuelve a su valor a la fila siguiente). Se marcan como NaN.
 - Dos lecturas casi iguales en el mismo minuto -> se unen (promedio de lo instantáneo, máximo del contador).
 
 Lo que NO se tolera (se falla con un error claro en vez de producir cifras dudosas): fechas que no son
 AAAA-MM-DD HH:MM, números ilegibles en más del 1 % de las filas (p. ej. decimales con coma), puntos sin
-nombre y un mismo punto asociado a más de un tablero o dispositivo.
+nombre, un mismo punto asociado a más de un tablero o dispositivo, y aparatos cuyas unidades no se pueden
+determinar.
 """
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from agente_energia.datos.esquema import ENCABEZADOS, ErrorEsquema, regla_unidad, renombrar_columnas
+from agente_energia.cadencia import cadencia_del_conjunto
+from agente_energia.datos.esquema import (
+    ENCABEZADOS,
+    DispositivoDesconocido,
+    ErrorEsquema,
+    ReglaUnidad,
+    regla_unidad,
+    renombrar_columnas,
+)
+from agente_energia.datos.unidades import (
+    UnidadesInferidas,
+    UnidadesNoDeterminables,
+    con_reactiva_de_regla,
+    inferir_unidades,
+)
 
-INSTANTANEAS = (
-    "kw",
-    "kvar",
+INSTANTANEAS_CRUDAS = (
+    "p_raw",
+    "q_raw",
     "v_rs",
     "v_st",
     "v_rt",
@@ -39,9 +55,7 @@ INSTANTANEAS = (
 CONTADORES = ("kwh_adelante", "kwh_atras", "kvarh_adelante", "kvarh_atras")
 FORMATO_TIEMPO = "%Y-%m-%d %H:%M"
 FRACCION_ILEGIBLE_MAXIMA = 0.01
-FRACCION_TENSION_IMPLAUSIBLE = (
-    0.25  # una tensión >25 % fuera de la mediana del punto es un valor copiado o corrupto
-)
+FRACCION_TENSION_IMPLAUSIBLE = 0.25  # una tensión >25 % fuera de la mediana del punto es un valor copiado o corrupto
 COLUMNAS_TENSION = ("v_rs", "v_st", "v_rt")
 VARIABLE_DATOS = "AGENTE_DATOS_DIR"
 
@@ -57,6 +71,9 @@ class ReporteCarga:
     hasta: pd.Timestamp
     puntos: tuple[str, ...]
     valores_implausibles: int = 0
+    unidades: dict[str, UnidadesInferidas] = field(default_factory=dict)
+    advertencias: tuple[str, ...] = ()
+    cadencia_min: float = 1.0
 
 
 def carpeta_datos() -> Path:
@@ -90,7 +107,11 @@ def cargar_csv(ruta: str | Path) -> tuple[pd.DataFrame, ReporteCarga]:
 
 
 def normalizar(crudo: pd.DataFrame) -> tuple[pd.DataFrame, ReporteCarga]:
-    """Convierte el CSV crudo en una tabla limpia (kW, kvar, contadores) sin modificar la entrada."""
+    """Convierte el CSV crudo en una tabla limpia (kW, kvar, kWh) sin modificar la entrada.
+
+    Orden: números, máscaras de datos corruptos, unión de duplicados (todo en unidades crudas) y, al final,
+    inferencia de unidades y conversión.
+    """
     df = renombrar_columnas(crudo)
     if df.empty:
         raise ErrorEsquema(
@@ -99,12 +120,13 @@ def normalizar(crudo: pd.DataFrame) -> tuple[pd.DataFrame, ReporteCarga]:
             "FIX: verificar que sea el CSV completo y no solo el encabezado."
         )
     _exigir_identificacion(df)
-    df = df.assign(ts=_parsear_tiempo(df))
-    df, ilegibles = _llevar_a_unidades_fisicas(df)
-    df = df.drop(columns=["fecha", "hora", "p_raw", "q_raw"])
+    df = df.assign(ts=_parsear_tiempo(df)).drop(columns=["fecha", "hora"])
+    df, ilegibles = _convertir_a_numeros(df)
     df, implausibles = _enmascarar_tensiones_implausibles(df)
     df, ceros_falsos = _marcar_ceros_falsos(df)
     df, duplicados = _unir_duplicados(df)
+    unidades, advertencias = _resolver_unidades(df)
+    df = _aplicar_unidades(df, unidades)
     df = df.sort_values(["punto", "ts"]).reset_index(drop=True)
     reporte = ReporteCarga(
         filas_leidas=len(crudo),
@@ -112,10 +134,13 @@ def normalizar(crudo: pd.DataFrame) -> tuple[pd.DataFrame, ReporteCarga]:
         duplicados_eliminados=duplicados,
         ceros_falsos=ceros_falsos,
         valores_ilegibles=ilegibles,
-        valores_implausibles=implausibles,
         desde=df["ts"].min(),
         hasta=df["ts"].max(),
         puntos=tuple(sorted(df["punto"].unique())),
+        valores_implausibles=implausibles,
+        unidades=unidades,
+        advertencias=tuple(advertencias),
+        cadencia_min=cadencia_del_conjunto(df),
     )
     return df, reporte
 
@@ -127,7 +152,7 @@ def _exigir_identificacion(df: pd.DataFrame) -> None:
             raise ErrorEsquema(
                 f"ERROR: {vacias} filas sin '{ENCABEZADOS[columna]}'.\n"
                 "WHY: sin saber de qué aparato es la lectura no se puede convertir su unidad ni agruparla.\n"
-                f"FIX: completar o eliminar esas filas en el archivo de origen."
+                "FIX: completar o eliminar esas filas en el archivo de origen."
             )
     asociaciones = df.groupby("punto")[["tablero", "dispositivo"]].nunique().max(axis=1)
     ambiguos = sorted(asociaciones[asociaciones > 1].index)
@@ -167,16 +192,13 @@ def _numerico(serie: pd.Series, canonico: str) -> tuple[pd.Series, int]:
     return numero, ilegibles
 
 
-def _llevar_a_unidades_fisicas(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
-    reglas = {d: regla_unidad(d) for d in df["dispositivo"].unique()}
-    p_a_kw = df["dispositivo"].map(lambda d: reglas[d].p_a_kw)
-    q_a_kvar = df["dispositivo"].map(lambda d: reglas[d].q_a_kvar)
+def _convertir_a_numeros(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+    """Pasa a número todas las columnas de medición (aún en las unidades crudas del aparato)."""
     numeros, ilegibles = {}, 0
-    for canonico in ("p_raw", "q_raw", *CONTADORES, *INSTANTANEAS[2:]):
+    for canonico in (*INSTANTANEAS_CRUDAS, *CONTADORES):
         numeros[canonico], malos = _numerico(df[canonico], canonico)
         ilegibles += malos
-    p_raw, q_raw = numeros.pop("p_raw"), numeros.pop("q_raw")
-    return df.assign(kw=p_raw * p_a_kw, kvar=q_raw * q_a_kvar, **numeros), ilegibles
+    return df.assign(**numeros), ilegibles
 
 
 def _enmascarar_tensiones_implausibles(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
@@ -200,7 +222,7 @@ def _marcar_ceros_falsos(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     mediana = df.groupby("punto")["kwh_adelante"].transform("median")
     falsa = (df["kwh_adelante"] == 0) & (mediana > 0)
     salida = df.copy()
-    salida.loc[falsa, [*CONTADORES, *INSTANTANEAS]] = np.nan
+    salida.loc[falsa, [*CONTADORES, *INSTANTANEAS_CRUDAS]] = np.nan
     return salida, int(falsa.sum())
 
 
@@ -209,8 +231,98 @@ def _unir_duplicados(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     repetida = df.duplicated(claves, keep=False)
     if not repetida.any():
         return df, 0
-    agregacion = {c: "mean" for c in INSTANTANEAS} | {c: "max" for c in CONTADORES}
+    agregacion = {c: "mean" for c in INSTANTANEAS_CRUDAS} | {c: "max" for c in CONTADORES}
     agregacion |= {"tablero": "first", "dispositivo": "first"}
     unidas = df[repetida].groupby(claves, as_index=False, sort=False).agg(agregacion)
     combinada = pd.concat([df[~repetida], unidas[df.columns]], ignore_index=True)
     return combinada, int(df.duplicated(claves).sum())
+
+
+def _regla_o_ninguna(dispositivo: str) -> ReglaUnidad | None:
+    try:
+        return regla_unidad(dispositivo)
+    except DispositivoDesconocido:
+        return None
+
+
+def _resolver_unidades(df: pd.DataFrame) -> tuple[dict[str, UnidadesInferidas], list[str]]:
+    """Unidades de cada tipo de aparato: manda la física; la regla por nombre es un respaldo con aviso."""
+    resueltas: dict[str, UnidadesInferidas] = {}
+    avisos: list[str] = []
+    for dispositivo, grupo in df.groupby("dispositivo"):
+        regla = _regla_o_ninguna(str(dispositivo))
+        try:
+            inferidas = inferir_unidades(grupo)
+        except UnidadesNoDeterminables as error:
+            if regla is None:
+                raise DispositivoDesconocido(
+                    f"ERROR: no se conocen las unidades del dispositivo {dispositivo!r} y no se pudieron "
+                    f"inferir de los datos.\n"
+                    "WHY: la potencia viene en escalas distintas según el aparato; "
+                    "sin ellas se mezclarían MW con kW.\n"
+                    f"FIX: declarar las unidades en datos/esquema.py (REGLAS) o aportar más lecturas con carga. "
+                    f"Detalle: {str(error).splitlines()[0]}"
+                ) from error
+            resueltas[str(dispositivo)] = UnidadesInferidas(
+                regla.p_a_kw, regla.q_a_kvar, 1.0, "baja", {"fuente": f"regla por nombre ({regla.familia})"}
+            )
+            avisos.append(
+                f"Unidades de {dispositivo!r} tomadas de la regla por nombre ({regla.nota}); "
+                "no se pudieron verificar con los datos."
+            )
+            continue
+        final, avisos_del_aparato = _reconciliar_con_regla(str(dispositivo), inferidas, regla)
+        resueltas[str(dispositivo)] = final
+        avisos.extend(avisos_del_aparato)
+    return resueltas, avisos
+
+
+def _reconciliar_con_regla(
+    nombre: str, inferidas: UnidadesInferidas, regla: ReglaUnidad | None
+) -> tuple[UnidadesInferidas, list[str]]:
+    """Decide qué escala usar cuando hay inferencia y, quizá, una regla por nombre; devuelve los avisos.
+
+    La potencia activa se verifica siempre con V·I. La reactiva solo si `q_decision` es «fisica»: si la física
+    no la distingue de una reactiva despreciable y hay regla por nombre, se prefiere la regla.
+    """
+    avisos: list[str] = []
+    final = inferidas
+    if regla is not None and inferidas.q_decision != "fisica":
+        final = con_reactiva_de_regla(inferidas, regla.q_a_kvar)
+        avisos.append(
+            f"La escala de la reactiva de {nombre!r} no se pudo verificar con los datos ({inferidas.q_decision}); "
+            f"se usó la regla por nombre ({regla.nota})."
+        )
+    elif regla is not None and regla.q_a_kvar != inferidas.q_a_kvar:
+        avisos.append(
+            f"La reactiva de {nombre!r} difiere de la regla por nombre ({regla.nota}): los datos indican "
+            f"x{inferidas.q_a_kvar:g} a kvar; se usó lo inferido."
+        )
+    if regla is not None and regla.p_a_kw != inferidas.p_a_kw:
+        avisos.append(
+            f"La potencia de {nombre!r} difiere de la regla por nombre ({regla.nota}): los datos indican "
+            f"x{inferidas.p_a_kw:g} a kW; se usó lo inferido."
+        )
+    if final.confianza != "alta":
+        ya_avisada = final is not inferidas  # el aviso de la reactiva con regla ya explicó ese motivo
+        claves = ("puntos_discrepantes", "contador", "contador_reactivo") + (() if ya_avisada else ("reactiva",))
+        motivos = "; ".join(str(final.evidencia[k]) for k in claves if k in final.evidencia)
+        if motivos or not ya_avisada:
+            avisos.append(
+                f"Unidades de {nombre!r} con confianza {final.confianza}: {motivos or 'verificación parcial'}."
+            )
+    return final, avisos
+
+
+def _aplicar_unidades(df: pd.DataFrame, unidades: dict[str, UnidadesInferidas]) -> pd.DataFrame:
+    p_a_kw = df["dispositivo"].map(lambda d: unidades[d].p_a_kw)
+    q_a_kvar = df["dispositivo"].map(lambda d: unidades[d].q_a_kvar)
+    contador_activo = df["dispositivo"].map(lambda d: unidades[d].contador_a_kwh)
+    contador_reactivo = df["dispositivo"].map(lambda d: unidades[d].contador_reactivo_a_kvarh)
+    convertidos = {
+        columna: df[columna] * (contador_activo if columna.startswith("kwh") else contador_reactivo)
+        for columna in CONTADORES
+    }
+    return df.assign(kw=df["p_raw"] * p_a_kw, kvar=df["q_raw"] * q_a_kvar, **convertidos).drop(
+        columns=["p_raw", "q_raw"]
+    )

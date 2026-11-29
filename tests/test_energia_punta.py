@@ -59,8 +59,6 @@ def test_hora_punta_excluye_los_feriados_indicados():
 
 
 def test_calendario_2026_incluye_los_feriados_que_las_facturas_confirman():
-    assert {"2026-04-02", "2026-04-03", "2026-05-01", "2026-06-29", "2026-07-23"} <= set(
-        CALENDARIO_2026.feriados
-    )
+    assert {"2026-04-02", "2026-04-03", "2026-05-01", "2026-06-29", "2026-07-23"} <= set(CALENDARIO_2026.feriados)
     assert {"2026-07-28", "2026-07-29", "2026-08-06"} <= set(CALENDARIO_2026.feriados)
     assert CALENDARIO_2026.dias == (0, 1, 2, 3, 4, 5)

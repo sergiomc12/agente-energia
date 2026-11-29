@@ -10,14 +10,16 @@ Convenciones (validadas contra facturas reales de un local):
   (incrementos_por_minuto). Atribuirla a la fila posterior al hueco sesga el reparto punta / fuera de punta.
 """
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
 
+from agente_energia.cadencia import inferir_cadencia
 from agente_energia.errores import ErrorDatos
 
-MINUTOS_VALIDOS_POR_INTERVALO = 10
+INTERVALO_DEMANDA_MIN = 15
 FACTOR_TOPE_POR_DEFECTO = 3.0
 POTENCIA_DE_CADA_CONTADOR = {
     "kwh_adelante": "kw",
@@ -65,9 +67,7 @@ def es_hora_punta(
 ) -> np.ndarray:
     hora = indice.hour
     feriado = np.isin(indice.normalize(), pd.DatetimeIndex(list(calendario.feriados)))
-    en_horario = (
-        np.isin(indice.day_of_week, calendario.dias) & (hora >= calendario.desde) & (hora < calendario.hasta)
-    )
+    en_horario = np.isin(indice.day_of_week, calendario.dias) & (hora >= calendario.desde) & (hora < calendario.hasta)
     return en_horario & ~feriado
 
 
@@ -185,34 +185,52 @@ def energia_hp_hfp(
     return tabla
 
 
-def _demanda_y_conteo(serie: pd.Series, min_validos: int) -> tuple[pd.Series, pd.Series]:
+def _minimo_validos(serie: pd.Series, min_validos: int | None) -> int:
+    """Lecturas válidas exigidas por intervalo de 15 min: dos tercios de las esperadas según la cadencia."""
+    if min_validos is not None:
+        return min_validos
+    cadencia = inferir_cadencia(serie.index)
+    if cadencia > INTERVALO_DEMANDA_MIN:
+        raise ErrorDatos(
+            f"ERROR: la cadencia de los datos es de {cadencia:g} min y la demanda se mide cada "
+            f"{INTERVALO_DEMANDA_MIN} min.\n"
+            "WHY: con una lectura cada hora no se puede reconstruir el pico de 15 min que se factura.\n"
+            "FIX: usar datos con cadencia de 15 min o menos, o informar solo la potencia media por hora."
+        )
+    esperadas = INTERVALO_DEMANDA_MIN / cadencia
+    return max(1, math.ceil(round(esperadas * 2 / 3, 9)))
+
+
+def _demanda_y_conteo(serie: pd.Series) -> tuple[pd.Series, pd.Series]:
     remuestreo = serie.resample("15min", closed="left", label="right")
     return remuestreo.mean(), remuestreo.count()
 
 
-def demanda_15min(serie: pd.Series, min_validos: int = MINUTOS_VALIDOS_POR_INTERVALO) -> pd.Series:
+def demanda_15min(serie: pd.Series, min_validos: int | None = None) -> pd.Series:
     """Potencia media por intervalo de 15 min (kW), etiquetada con el final del intervalo.
 
-    Un intervalo con menos de `min_validos` lecturas válidas queda en NaN: no se inventa demanda.
+    Un intervalo con menos de `min_validos` lecturas válidas queda en NaN: no se inventa demanda. Si no se
+    indica, se exigen dos tercios de las lecturas esperadas según la cadencia de la serie (10 con datos de
+    un minuto, 2 con datos de cinco).
     """
-    media, cuenta = _demanda_y_conteo(serie, min_validos)
-    return media.where(cuenta >= min_validos)
+    minimo = _minimo_validos(serie, min_validos)
+    media, cuenta = _demanda_y_conteo(serie)
+    return media.where(cuenta >= minimo)
 
 
-def demanda_maxima(serie: pd.Series, min_validos: int = MINUTOS_VALIDOS_POR_INTERVALO) -> DemandaMaxima:
+def demanda_maxima(serie: pd.Series, min_validos: int | None = None) -> DemandaMaxima:
     """Demanda máxima de 15 min e información de cuántos intervalos se descartaron por falta de lecturas.
 
     Si el verdadero pico cayó en un intervalo descartado, el valor está subestimado: por eso se informa.
     """
-    media, cuenta = _demanda_y_conteo(serie, min_validos)
+    min_validos = _minimo_validos(serie, min_validos)
+    media, cuenta = _demanda_y_conteo(serie)
     validos = media.where(cuenta >= min_validos)
     descartados = int((cuenta < min_validos).sum())
     total = len(cuenta)
     pct = 100 * descartados / total if total else 0.0
     if validos.notna().any():
-        return DemandaMaxima(
-            float(validos.max()), validos.idxmax(), int(validos.notna().sum()), descartados, pct
-        )
+        return DemandaMaxima(float(validos.max()), validos.idxmax(), int(validos.notna().sum()), descartados, pct)
     return DemandaMaxima(float("nan"), None, 0, descartados, pct)
 
 
@@ -243,7 +261,5 @@ def serie_total(df: pd.DataFrame, puntos: list[str], columna: str) -> pd.Series:
             "WHY: sumar un punto sin datos haría que el total no exista en ningún minuto.\n"
             "FIX: quitar esos puntos de la suma o revisar el archivo de origen."
         )
-    ancho = df[df["punto"].isin(puntos)].pivot_table(
-        index="ts", columns="punto", values=columna, aggfunc="mean"
-    )
+    ancho = df[df["punto"].isin(puntos)].pivot_table(index="ts", columns="punto", values=columna, aggfunc="mean")
     return ancho[list(puntos)].sum(axis=1, min_count=len(puntos))

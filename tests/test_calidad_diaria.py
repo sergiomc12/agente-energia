@@ -27,9 +27,7 @@ def test_une_los_dias_consecutivos_en_un_solo_hallazgo():
     df = pd.concat([dos_dias(85.0, 85.0)], ignore_index=True)
     hallazgos = hallazgos_p_kva(df)
     assert len(hallazgos) == 1
-    assert hallazgos[0].inicio == pd.Timestamp("2026-04-01") and hallazgos[0].fin == pd.Timestamp(
-        "2026-04-03"
-    )
+    assert hallazgos[0].inicio == pd.Timestamp("2026-04-01") and hallazgos[0].fin == pd.Timestamp("2026-04-03")
 
 
 def test_un_punto_con_corriente_baja_es_no_determinable_y_no_sano():

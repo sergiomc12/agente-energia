@@ -119,9 +119,7 @@ def _inyectar_anomalias(curvas, indice, s, dias, sede):
     ini, fin, m = ventana(1 + s, 1, 4)
     curvas["chiller"][m] = 110.0
     anomalias = [
-        AnomaliaInyectada(
-            "consumo_nocturno", sede, f"{sede} Chiller", ini, fin, "chiller encendido de madrugada"
-        )
+        AnomaliaInyectada("consumo_nocturno", sede, f"{sede} Chiller", ini, fin, "chiller encendido de madrugada")
     ]
     dia_pico = 2 + s
     while (origen + pd.Timedelta(days=dia_pico % dias)).day_of_week == 6:  # nunca en domingo
@@ -129,21 +127,15 @@ def _inyectar_anomalias(curvas, indice, s, dias, sede):
     ini, fin, m = ventana(dia_pico, 19, 19.5)
     curvas["chiller"][m] += 80.0
     anomalias.append(
-        AnomaliaInyectada(
-            "pico_hora_punta", sede, f"{sede} Chiller", ini, fin, "salto de +80 kW en hora punta"
-        )
+        AnomaliaInyectada("pico_hora_punta", sede, f"{sede} Chiller", ini, fin, "salto de +80 kW en hora punta")
     )
     ini, fin, _ = ventana(s, 0, 24)
     anomalias.append(
-        AnomaliaInyectada(
-            "lectura_imposible", sede, f"{sede} Alumbrado 1", ini, fin, "kW inflado x1.5 frente a V e I"
-        )
+        AnomaliaInyectada("lectura_imposible", sede, f"{sede} Alumbrado 1", ini, fin, "kW inflado x1.5 frente a V e I")
     )
     ini, fin, _ = ventana(2 + s, 10, 13)
     anomalias.append(
-        AnomaliaInyectada(
-            "contador_plano", sede, f"{sede} Alumbrado 2", ini, fin, "contador congelado con carga"
-        )
+        AnomaliaInyectada("contador_plano", sede, f"{sede} Alumbrado 2", ini, fin, "contador congelado con carga")
     )
     curvas["_dia_lectura_imposible"] = ventana(s, 0, 24)[2]
     return curvas, anomalias
@@ -161,9 +153,7 @@ def _puntos(sede, c):
     luz1_medida = np.where(c["_dia_lectura_imposible"], c["luz1"] * FACTOR_LECTURA_IMPOSIBLE, c["luz1"])
     general = c["chiller"] + c["luz1"] + c["luz2"] + c["otros"]
     kvar_general = (
-        TANGENTE["chiller"] * c["chiller"]
-        + TANGENTE["luz"] * (c["luz1"] + c["luz2"])
-        + TANGENTE["otros"] * c["otros"]
+        TANGENTE["chiller"] * c["chiller"] + TANGENTE["luz"] * (c["luz1"] + c["luz2"]) + TANGENTE["otros"] * c["otros"]
     )
     tablero = f"{sede} Tablero"
     return [
