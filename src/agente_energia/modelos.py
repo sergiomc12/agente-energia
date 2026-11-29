@@ -13,6 +13,8 @@ TipoHallazgo = Literal[
     "contador_plano",
     "fase_muerta",
     "exceso_reactiva",
+    "desviacion_sostenida",
+    "banco_condensadores",
 ]
 Severidad = Literal["alta", "media", "baja"]
 
