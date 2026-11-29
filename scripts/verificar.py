@@ -52,7 +52,7 @@ def correr_pytest(*args: str, ejecutar=correr) -> subprocess.CompletedProcess:
 def estado(funcionalidad: dict, ejecutar=correr) -> tuple[str, str]:
     """Devuelve (estado, detalle). El detalle solo se llena cuando falla."""
     prueba = funcionalidad["prueba"]
-    if prueba is None:
+    if not prueba:  # None o lista vacía: sin pruebas propias pytest correría toda la suite y la daría por verificada
         return "PENDIENTE", ""
     resultado = correr_pytest(*prueba, "-q", "-p", "no:cacheprovider", ejecutar=ejecutar)
     if resultado.returncode == 0:

@@ -4,12 +4,14 @@ import numpy as np
 import pandas as pd
 
 from agente_energia.cadencia import inferir_cadencia
+from agente_energia.datos.carga import normalizar
 from agente_energia.herramientas.calidad import (
     filas_minimas,
     hallazgos_p_kva,
     puntos_no_determinables,
     resumen_huecos,
 )
+from tests.conftest import DISP_600A, fila
 
 
 def test_una_serie_con_marcas_repetidas_no_rompe_el_resumen_de_huecos():
@@ -60,7 +62,40 @@ def test_la_deteccion_de_potencia_imposible_funciona_con_datos_cada_30_minutos()
     assert len(hallazgos_p_kva(tablero(5, 30))) == 1
 
 
+def filas_de_un_punto(punto, n, paso_min, dispositivo=DISP_600A):
+    return [
+        fila(
+            "2026-04-01",
+            f"{(k * paso_min) // 60:02d}:{(k * paso_min) % 60:02d}",
+            punto,
+            dispositivo,
+            p=50.0,
+            q=-8000.0,
+            kwh=100.0 + k,
+        )
+        for k in range(n)
+    ]
+
+
+def test_la_carga_avisa_cuando_los_puntos_tienen_cadencias_muy_distintas(crudo):
+    filas = filas_de_un_punto("RAPIDO", 300, 1) + filas_de_un_punto("LENTO", 20, 15)
+    _, reporte = normalizar(crudo(filas))
+    assert any("cadencias distintas" in aviso for aviso in reporte.advertencias)
+
+
+def test_la_carga_no_avisa_de_cadencias_si_todos_los_puntos_miden_igual(crudo):
+    filas = filas_de_un_punto("A", 300, 1) + filas_de_un_punto("B", 300, 1)
+    _, reporte = normalizar(crudo(filas))
+    assert not any("cadencias distintas" in aviso for aviso in reporte.advertencias)
+
+
+def test_un_dispositivo_con_nombre_numerico_no_rompe_la_carga(crudo):
+    # pandas lee una columna «Dispositivo» de enteros como int64: las unidades se buscaban con str() y con el crudo
+    salida, reporte = normalizar(crudo(filas_de_un_punto("A", 300, 1, dispositivo=7)))
+    assert "7" in reporte.unidades and len(salida) == 300
+
+
 def test_el_minimo_de_filas_equivale_a_una_hora_de_datos():
-    assert filas_minimas(tablero(2, 1)) == 60
-    assert filas_minimas(tablero(2, 15)) == 4
-    assert filas_minimas(tablero(5, 60)) == 4  # piso: nunca opinar con menos de 4 lecturas
+    assert filas_minimas(tablero(2, 1)) == {"TD-X": 60}
+    assert filas_minimas(tablero(2, 15)) == {"TD-X": 4}
+    assert filas_minimas(tablero(5, 60)) == {"TD-X": 4}  # piso: nunca opinar con menos de 4 lecturas

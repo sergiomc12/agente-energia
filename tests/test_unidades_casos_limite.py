@@ -6,7 +6,7 @@ import pytest
 
 from agente_energia.datos.carga import normalizar
 from agente_energia.datos.unidades import UnidadesNoDeterminables, inferir_unidades
-from tests.conftest import DISP_4000A, fila
+from tests.conftest import DISP_600A, DISP_4000A, fila
 from tests.test_unidades import TENSION, aparato
 
 
@@ -32,31 +32,39 @@ def test_una_reactiva_de_puro_ruido_no_se_da_por_segura():
     assert u.confianza == "media" and u.q_decision != "fisica"
 
 
-def test_una_tan_phi_entre_ruido_y_plausible_no_impide_inferir_la_activa():
-    u = inferir_unidades(con_reactiva(aparato(1000.0, 1.0), 0.0001 * 1000))  # tan φ ≈ 0,1 con q en kvar y p en MW
-    assert u.p_a_kw == 1000.0
-    u2 = inferir_unidades(con_reactiva(aparato(1000.0, 1.0), 0.00001 * 1000))  # tan φ ≈ 0,01: no determinable
-    assert u2.p_a_kw == 1000.0 and u2.q_decision == "no_determinable" and u2.confianza == "media"
+def test_una_tan_phi_plausible_que_la_aparente_no_confirma_se_propone_pero_no_se_verifica():
+    # q = 0,1 x P en las unidades crudas: con la escala x1000 sale tan φ = 0,1 (plausible) y con x1 sale 1e-4, pero
+    # la potencia aparente medida no cuadra con ninguna: la escala se propone y se marca como a priori
+    u = inferir_unidades(con_reactiva(aparato(1000.0, 1.0), 0.1))
+    assert (u.p_a_kw, u.q_a_kvar) == (1000.0, 1000.0)
+    assert u.q_decision == "prior_tan_phi" and u.confianza == "media"
+    assert "no distingue" in str(u.evidencia["reactiva"])
+
+
+def test_una_tan_phi_menor_que_la_plausible_no_impide_inferir_la_activa():
+    u = inferir_unidades(con_reactiva(aparato(1000.0, 1.0), 0.01))  # tan φ de 0,01 con la mejor escala
+    assert u.p_a_kw == 1000.0 and u.q_decision == "no_determinable" and u.confianza == "media"
 
 
 def test_cuando_la_fisica_decide_la_reactiva_se_marca_como_tal():
     assert inferir_unidades(aparato(1000.0, 1.0)).q_decision == "fisica"
 
 
-def test_un_aparato_conocido_con_reactiva_despreciable_conserva_la_regla_por_nombre(crudo):
+def filas_de_un_aparato(dispositivo, p_a_kw_crudo, q_a_kvar_crudo, tan_phi, n=400, con_reactiva=True):
+    """Filas crudas con potencias en las unidades de `p_a_kw_crudo` / `q_a_kvar_crudo` (factores a kW / kvar)."""
     filas, acumulado = [], 1000.0
-    for i in range(400):
+    for i in range(n):
         p_kw = 60.0 + (i % 50)
-        corriente = p_kw * 1000 / (np.sqrt(3) * TENSION)
+        corriente = np.hypot(p_kw, tan_phi * p_kw) * 1000 / (np.sqrt(3) * TENSION)
         acumulado += p_kw / 60
         filas.append(
             fila(
                 "2026-04-01",
                 f"{i // 60:02d}:{i % 60:02d}",
                 "A",
-                DISP_4000A,
-                p=p_kw / 1000,
-                q=0.00003 * p_kw,
+                dispositivo,
+                p=p_kw / p_a_kw_crudo,
+                q=tan_phi * p_kw / q_a_kvar_crudo if con_reactiva else None,
                 kwh=acumulado,
                 **{
                     "Voltaje entre RS": TENSION,
@@ -68,10 +76,43 @@ def test_un_aparato_conocido_con_reactiva_despreciable_conserva_la_regla_por_nom
                 },
             )
         )
-    salida, reporte = normalizar(crudo(filas))
-    assert reporte.unidades[DISP_4000A].q_a_kvar == 1.0  # la regla (kvar), no la inferencia equivocada (x1000)
-    assert salida.kvar.abs().max() < 1.0
-    assert any("regla" in aviso and "reactiva" in aviso for aviso in reporte.advertencias)
+    return filas
+
+
+def test_con_reactiva_despreciable_la_regla_incoherente_con_los_datos_no_se_impone(crudo):
+    # 4000A: la regla dice kvar. Con q = 0,00003 x P (kvar) la tan φ de la regla (3e-5) queda fuera de lo plausible,
+    # mientras que la escala x1000 da 0,03: la física no decide, pero la regla tampoco es creíble. Se conserva lo
+    # inferido (el error máximo es una tan φ de ~0,03) y se avisa; ceder ante la regla podría perder mil veces
+    # la reactiva
+    salida, reporte = normalizar(crudo(filas_de_un_aparato(DISP_4000A, 1000.0, 1.0, 0.00003)))
+    u = reporte.unidades[DISP_4000A]
+    assert u.q_a_kvar == 1000.0 and u.q_decision == "prior_tan_phi" and u.confianza == "media"
+    assert any("reactiva" in aviso and "regla por nombre no es creíble" in aviso for aviso in reporte.advertencias)
+    assert salida.kvar.abs().max() < 0.05 * salida.kw.max()  # acotado: a lo sumo ~3 % de la activa
+
+
+def test_un_analizador_600a_que_reporta_kvar_y_no_var_no_pierde_su_reactiva(crudo):
+    # la regla del 600A dice «var», pero este analizador reporta kvar con tan φ = 0,14 (factor de potencia 0,99):
+    # aplicar la regla dejaba la reactiva mil veces más chica sin ningún indicio
+    salida, reporte = normalizar(crudo(filas_de_un_aparato(DISP_600A, 1.0, 1.0, 0.14)))
+    assert reporte.unidades[DISP_600A].q_a_kvar == 1.0
+    assert salida.kvar.abs().max() > 10  # ~0,14 x 110 kW
+    assert any("regla por nombre no es creíble" in aviso for aviso in reporte.advertencias)
+
+
+def test_si_la_regla_de_potencia_ya_fue_refutada_por_los_datos_tampoco_manda_en_la_reactiva(crudo):
+    # P en MW en un aparato cuya regla dice kW: la regla de potencia está refutada; sin lecturas de reactiva no
+    # hay con qué verificar la suya, así que no se le hace caso (se asume kvar y se avisa)
+    _, reporte = normalizar(crudo(filas_de_un_aparato(DISP_600A, 1000.0, 1.0, 0.3, con_reactiva=False)))
+    u = reporte.unidades[DISP_600A]
+    assert u.p_a_kw == 1000.0 and u.q_a_kvar == 1.0 and u.q_decision == "sin_datos"
+    assert any("regla por nombre no es creíble" in aviso and "refutada" in aviso for aviso in reporte.advertencias)
+
+
+def test_si_la_regla_cuadra_y_no_hay_reactiva_que_verificar_se_usa_la_regla(crudo):
+    _, reporte = normalizar(crudo(filas_de_un_aparato(DISP_600A, 1.0, 0.001, 0.3, con_reactiva=False)))
+    u = reporte.unidades[DISP_600A]
+    assert u.p_a_kw == 1.0 and u.q_a_kvar == 0.001 and u.evidencia["fuente_reactiva"] == "regla por nombre"
 
 
 # --- 2. contador y cadencia -----------------------------------------------------------------------------------------
@@ -110,6 +151,14 @@ def test_el_contador_en_wh_se_infiere_con_cadencias_largas(paso_min):
 @pytest.mark.parametrize("paso_min", [5, 15])
 def test_el_contador_en_kwh_se_infiere_con_cadencias_largas(paso_min):
     assert inferir_unidades(aparato_con_cadencia(paso_min, 1.0)).contador_a_kwh == 1.0
+
+
+def test_un_contador_en_wh_se_infiere_aunque_falte_la_mitad_de_las_lecturas_en_bloques():
+    # el contador avanza durante los huecos y la integral de la potencia solo cubre los datos presentes: sin
+    # extrapolar, el cociente salía de la ventana y el contador en Wh se daba por kWh (mil veces mal)
+    df = aparato(0.001, 0.001, 0.001, n=3000, puntos=1)
+    en_bloques = (np.arange(len(df)) // 10) % 2 == 0
+    assert inferir_unidades(df[en_bloques]).contador_a_kwh == 0.001
 
 
 def test_un_contador_en_unidades_distintas_de_kwh_baja_la_confianza():
@@ -235,7 +284,10 @@ def test_una_tension_en_kilovoltios_no_es_determinable():
     assert "tensión" in str(error.value) and "FIX" in str(error.value)
 
 
-def test_una_corriente_en_miliamperios_baja_la_confianza_por_el_contador():
+def test_una_corriente_en_miliamperios_solo_se_delata_por_el_contador():
+    # todo sale mil veces grande y consistente entre sí (P, Q, kWh y kvarh x1000): lo único que lo delata es que
+    # el contador «sale» en MWh, algo poco habitual; por eso la confianza baja a «media»
     df = aparato(1.0, 0.001).assign(i_r=lambda d: d.i_r * 1000, i_s=lambda d: d.i_s * 1000, i_t=lambda d: d.i_t * 1000)
     u = inferir_unidades(df)
-    assert u.confianza == "media"
+    assert (u.p_a_kw, u.q_a_kvar, u.contador_a_kwh, u.contador_reactivo_a_kvarh) == (1000.0, 1.0, 1000.0, 1000.0)
+    assert u.confianza == "media" and "contador" in u.evidencia

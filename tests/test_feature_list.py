@@ -22,5 +22,9 @@ def test_las_pruebas_son_listas_de_rutas_o_nulo():
     assert all(f["prueba"] is None or isinstance(f["prueba"], list) for f in LISTA)
 
 
+def test_una_prueba_declarada_no_puede_ser_una_lista_vacia():
+    assert all(f["prueba"] is None or len(f["prueba"]) > 0 for f in LISTA)
+
+
 def test_cada_funcionalidad_tiene_titulo_y_prueba_explicita():
     assert all(f["titulo"].strip() and "prueba" in f for f in LISTA)
