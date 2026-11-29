@@ -11,12 +11,12 @@ def test_normalizar_convierte_unidades_por_familia_de_dispositivo(crudo):
     df = crudo(
         [
             fila("2026-04-01", "00:00", "Chiller 1", DISP_4000A, p=0.2, q=150.0, kwh=1000.0),
-            fila("2026-04-01", "00:00", "Tablero A1", DISP_600A, p=50.0, q=-8000.0, kwh=500.0),
+            fila("2026-04-01", "00:00", "Tablero 1", DISP_600A, p=50.0, q=-8000.0, kwh=500.0),
         ]
     )
     salida, _ = normalizar(df)
     chiller = salida[salida.punto == "Chiller 1"].iloc[0]
-    luz = salida[salida.punto == "Tablero A1"].iloc[0]
+    luz = salida[salida.punto == "Tablero 1"].iloc[0]
     assert chiller.kw == pytest.approx(200.0) and chiller.kvar == pytest.approx(150.0)
     assert luz.kw == pytest.approx(50.0) and luz.kvar == pytest.approx(-8.0)
 
@@ -24,8 +24,8 @@ def test_normalizar_convierte_unidades_por_familia_de_dispositivo(crudo):
 def test_normalizar_une_duplicados_del_mismo_minuto(crudo):
     df = crudo(
         [
-            fila("2026-04-01", "00:05", "Tablero A1", DISP_600A, p=48.0, q=0.0, kwh=100.00),
-            fila("2026-04-01", "00:05", "Tablero A1", DISP_600A, p=50.0, q=0.0, kwh=100.07),
+            fila("2026-04-01", "00:05", "Tablero 1", DISP_600A, p=48.0, q=0.0, kwh=100.00),
+            fila("2026-04-01", "00:05", "Tablero 1", DISP_600A, p=50.0, q=0.0, kwh=100.07),
         ]
     )
     salida, reporte = normalizar(df)
@@ -43,7 +43,7 @@ def test_normalizar_marca_como_faltante_la_fila_con_contador_en_cero(crudo):
             fila(
                 "2026-04-01",
                 f"00:0{i}",
-                "Tablero A1",
+                "Tablero 1",
                 DISP_600A,
                 p=potencia[i],
                 q=0.0 if i == 2 else 5.0,

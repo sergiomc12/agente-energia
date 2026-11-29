@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agente de eficiencia energética</title>
+  <link rel="stylesheet" href="/estilos.css">
+</head>
+<body>
+  <header class="cabecera">
+    <div class="marca">
+      <span class="marca-sello" aria-hidden="true">kWh</span>
+      <div>
+        <h1>Agente de eficiencia energética</h1>
+        <p class="lema">Cada cifra del informe se puede rastrear hasta la medición que la respalda.</p>
+      </div>
+    </div>
+    <dl class="ficha" id="ficha" aria-label="Datos del local">
+      <div><dt>Local</dt><dd id="ficha-local">…</dd></div>
+      <div><dt>Periodo</dt><dd id="ficha-periodo">…</dd></div>
+      <div><dt>Puntos</dt><dd id="ficha-puntos">…</dd></div>
+      <div><dt>Modelo</dt><dd id="ficha-modelo">…</dd></div>
+    </dl>
+  </header>
+
+  <main class="pagina">
+    <section class="consulta" aria-labelledby="titulo-consulta">
+      <h2 id="titulo-consulta" class="etiqueta">Pregunta</h2>
+      <form id="formulario" autocomplete="off">
+        <label class="solo-lectores" for="pregunta">Escribe tu pregunta sobre el local</label>
+        <textarea id="pregunta" rows="2" maxlength="2000" placeholder="¿Dónde puedo ahorrar más energía en este local?"></textarea>
+        <div class="acciones">
+          <ul id="sugeridas" class="sugeridas" aria-label="Preguntas sugeridas"></ul>
+          <button type="submit" id="enviar">Analizar<span class="atajo"> Ctrl+Enter</span></button>
+        </div>
+      </form>
+    </section>
+
+    <ol class="progreso" id="progreso" aria-live="polite" hidden>
+      <li data-fase="consultando">Consultando los datos</li>
+      <li data-fase="verificando">Verificando las cifras</li>
+      <li data-fase="revisando">Revisión independiente</li>
+      <li data-fase="corrigiendo" class="opcional">Corrigiendo</li>
+      <li data-fase="listo">Listo</li>
+    </ol>
+    <p class="mensaje-error" id="error" role="alert" hidden></p>
+
+    <div class="cuerpo" id="cuerpo" hidden>
+      <article class="informe" aria-labelledby="titulo-informe">
+        <header class="informe-cabecera">
+          <h2 id="titulo-informe" class="etiqueta">Informe</h2>
+          <p class="sello" id="sello" hidden></p>
+        </header>
+        <div id="informe-texto" class="informe-texto"></div>
+        <p class="pie-informe" id="pie-informe" hidden></p>
+      </article>
+
+      <aside class="evidencia" aria-labelledby="titulo-evidencia">
+        <h2 id="titulo-evidencia" class="etiqueta">Evidencia</h2>
+        <section aria-labelledby="t-herramientas">
+          <h3 id="t-herramientas">Herramientas consultadas <span class="cuenta" id="cuenta-pasos"></span></h3>
+          <ol class="pasos" id="pasos"></ol>
+        </section>
+        <section id="seccion-verificacion" aria-labelledby="t-verificacion" hidden>
+          <h3 id="t-verificacion">Verificación de cifras</h3>
+          <div id="verificacion"></div>
+        </section>
+        <section id="seccion-revisor" aria-labelledby="t-revisor" hidden>
+          <h3 id="t-revisor">Revisión independiente</h3>
+          <div id="revisor"></div>
+        </section>
+        <section id="seccion-avisos" aria-labelledby="t-avisos" hidden>
+          <h3 id="t-avisos">Advertencias</h3>
+          <ul class="avisos" id="avisos"></ul>
+        </section>
+        <section id="seccion-costo" aria-labelledby="t-costo" hidden>
+          <h3 id="t-costo">Costo del análisis</h3>
+          <dl class="costo" id="costo"></dl>
+        </section>
+      </aside>
+    </div>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

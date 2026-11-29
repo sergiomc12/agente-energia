@@ -8,7 +8,7 @@ from tests.conftest import DISP_600A, fila
 
 def filas_con_tension(n=60):
     return [
-        fila("2026-04-01", f"{i // 60:02d}:{i % 60:02d}", "Tablero A2", DISP_600A, p=30.0, q=-5000.0, kwh=100.0 + i)
+        fila("2026-04-01", f"{i // 60:02d}:{i % 60:02d}", "Tablero 2", DISP_600A, p=30.0, q=-5000.0, kwh=100.0 + i)
         for i in range(n)
     ]
 
