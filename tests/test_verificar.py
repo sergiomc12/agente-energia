@@ -63,4 +63,46 @@ def test_una_lista_de_pruebas_vacia_no_cuenta_como_verificada():
 def test_el_estado_distingue_el_crash_de_la_falla():
     ejecutar, _ = ejecutor_con_codigos(VIOLACION_DE_ACCESO)
     resultado, detalle = verificar.estado({"prueba": ["tests/x.py"]}, ejecutar=ejecutar)
-    assert resultado == "FALLA" and "crash nativo" in detalle
+    assert resultado == "FALLA" and "entorno" in detalle
+
+
+FIRMA_NATIVA = (
+    "E   SystemError: <built-in method item of numpy.ndarray object> returned NULL without setting an exception"
+)
+
+
+def ejecutor_con_salidas(*salidas):
+    """Cada salida es (código, texto): permite simular una falla que viene del entorno por lo que imprime."""
+    llamadas = []
+
+    def ejecutar(*args):
+        codigo, texto = salidas[min(len(llamadas), len(salidas) - 1)]
+        llamadas.append(args)
+        return subprocess.CompletedProcess(args, codigo, stdout=texto, stderr="")
+
+    return ejecutar, llamadas
+
+
+def test_un_systemerror_de_la_api_c_es_un_fallo_del_entorno_y_se_reintenta():
+    # numpy/pandas devuelven NULL sin excepción en esta máquina: pytest lo reporta como un FAILED normal (código 1)
+    ejecutar, llamadas = ejecutor_con_salidas((1, FIRMA_NATIVA), (0, ""))
+    resultado = verificar.correr_pytest("tests/x.py", ejecutar=ejecutar)
+    assert resultado.returncode == 0 and len(llamadas) == 2
+
+
+def test_otro_systemerror_de_la_api_c_tambien_se_reintenta():
+    texto = "SystemError: <built-in function sum> returned a result with an exception set"
+    ejecutar, llamadas = ejecutor_con_salidas((1, texto), (0, ""))
+    assert verificar.correr_pytest("tests/x.py", ejecutar=ejecutar).returncode == 0 and len(llamadas) == 2
+
+
+def test_una_falla_normal_con_otro_texto_no_se_reintenta():
+    ejecutar, llamadas = ejecutor_con_salidas((1, "E   AssertionError: assert 1 == 2"))
+    assert verificar.correr_pytest("tests/x.py", ejecutar=ejecutar).returncode == 1
+    assert len(llamadas) == 1
+
+
+def test_si_el_systemerror_persiste_se_informa_como_problema_del_entorno():
+    ejecutar, llamadas = ejecutor_con_salidas((1, FIRMA_NATIVA))
+    resultado, detalle = verificar.estado({"prueba": ["tests/x.py"]}, ejecutar=ejecutar)
+    assert resultado == "FALLA" and "entorno" in detalle and len(llamadas) == verificar.REINTENTOS_POR_CRASH
