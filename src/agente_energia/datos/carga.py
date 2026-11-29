@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from agente_energia.cadencia import cadencia_del_conjunto
+from agente_energia.cadencia import cadencia_del_conjunto, cadencias_por_punto
 from agente_energia.datos.esquema import (
     ENCABEZADOS,
     DispositivoDesconocido,
@@ -30,6 +30,7 @@ from agente_energia.datos.esquema import (
     renombrar_columnas,
 )
 from agente_energia.datos.unidades import (
+    VENTANA_TAN_PHI,
     UnidadesInferidas,
     UnidadesNoDeterminables,
     con_reactiva_de_regla,
@@ -58,6 +59,7 @@ FRACCION_ILEGIBLE_MAXIMA = 0.01
 FRACCION_TENSION_IMPLAUSIBLE = 0.25  # una tensión >25 % fuera de la mediana del punto es un valor copiado o corrupto
 COLUMNAS_TENSION = ("v_rs", "v_st", "v_rt")
 VARIABLE_DATOS = "AGENTE_DATOS_DIR"
+RAZON_CADENCIAS_DISTINTAS = 2.0  # un punto 2 veces más lento que el más rápido ya cuenta como «cadencia distinta»
 
 
 @dataclass(frozen=True)
@@ -120,12 +122,14 @@ def normalizar(crudo: pd.DataFrame) -> tuple[pd.DataFrame, ReporteCarga]:
             "FIX: verificar que sea el CSV completo y no solo el encabezado."
         )
     _exigir_identificacion(df)
-    df = df.assign(ts=_parsear_tiempo(df)).drop(columns=["fecha", "hora"])
+    # el nombre del dispositivo es una clave: si llega numérico, str() y el valor crudo no coincidirían al buscar
+    df = df.assign(dispositivo=df["dispositivo"].astype(str), ts=_parsear_tiempo(df)).drop(columns=["fecha", "hora"])
     df, ilegibles = _convertir_a_numeros(df)
     df, implausibles = _enmascarar_tensiones_implausibles(df)
     df, ceros_falsos = _marcar_ceros_falsos(df)
     df, duplicados = _unir_duplicados(df)
     unidades, advertencias = _resolver_unidades(df)
+    advertencias += _avisos_de_cadencia(df)
     df = _aplicar_unidades(df, unidades)
     df = df.sort_values(["punto", "ts"]).reset_index(drop=True)
     reporte = ReporteCarga(
@@ -238,6 +242,19 @@ def _unir_duplicados(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     return combinada, int(df.duplicated(claves).sum())
 
 
+def _avisos_de_cadencia(df: pd.DataFrame) -> list[str]:
+    """Avisa si los puntos miden con cadencias muy distintas: `cadencia_min` del reporte es solo la más frecuente."""
+    cadencias = cadencias_por_punto(df)
+    if len(cadencias) < 2 or max(cadencias.values()) <= RAZON_CADENCIAS_DISTINTAS * min(cadencias.values()):
+        return []
+    lentos = sorted(str(p) for p, c in cadencias.items() if c > RAZON_CADENCIAS_DISTINTAS * min(cadencias.values()))
+    return [
+        f"Los puntos miden con cadencias distintas ({min(cadencias.values()):g} a {max(cadencias.values()):g} min; "
+        f"más lentos: {', '.join(lentos[:5])}). `cadencia_min` es la más frecuente; las herramientas de calidad "
+        "usan la de cada punto, pero sumar o comparar puntos de cadencias distintas exige cuidado."
+    ]
+
+
 def _regla_o_ninguna(dispositivo: str) -> ReglaUnidad | None:
     try:
         return regla_unidad(dispositivo)
@@ -277,22 +294,51 @@ def _resolver_unidades(df: pd.DataFrame) -> tuple[dict[str, UnidadesInferidas], 
     return resueltas, avisos
 
 
+def _regla_de_reactiva_creible(inferidas: UnidadesInferidas, regla: ReglaUnidad) -> tuple[bool, str]:
+    """La regla por nombre solo vale para la reactiva si los datos no la refutan ya ni la vuelven inverosímil.
+
+    - Si la regla de potencia del mismo aparato ya fue refutada, la regla entera es sospechosa.
+    - Si la física propuso una escala con tan φ plausible, la de la regla debe dar también una tan φ plausible: con
+      una tan φ de 1e-4 la regla dejaría la reactiva mil veces más chica sin indicio alguno (riesgo no acotado),
+      mientras que ceder a lo inferido solo se equivoca por una tan φ de ~0,02 a 0,05 (riesgo acotado).
+    """
+    if regla.p_a_kw != inferidas.p_a_kw:
+        return False, "su escala de potencia ya fue refutada por los datos"
+    tan_inferida = inferidas.evidencia.get("tan_phi_mediana")
+    if tan_inferida is not None:
+        tan_regla = float(tan_inferida) * regla.q_a_kvar / inferidas.q_a_kvar
+        if not VENTANA_TAN_PHI[0] <= tan_regla <= VENTANA_TAN_PHI[1]:
+            return False, f"con ella la tan φ sería {tan_regla:.2g}, fuera de lo plausible"
+    return True, ""
+
+
 def _reconciliar_con_regla(
     nombre: str, inferidas: UnidadesInferidas, regla: ReglaUnidad | None
 ) -> tuple[UnidadesInferidas, list[str]]:
     """Decide qué escala usar cuando hay inferencia y, quizá, una regla por nombre; devuelve los avisos.
 
     La potencia activa se verifica siempre con V·I. La reactiva solo si `q_decision` es «fisica»: si la física
-    no la distingue de una reactiva despreciable y hay regla por nombre, se prefiere la regla.
+    no la distingue de una reactiva despreciable y hay regla por nombre, se usa la regla únicamente si es creíble
+    (`_regla_de_reactiva_creible`); si no, se conserva lo inferido y se avisa.
     """
     avisos: list[str] = []
     final = inferidas
+    reactiva_avisada = False
     if regla is not None and inferidas.q_decision != "fisica":
-        final = con_reactiva_de_regla(inferidas, regla.q_a_kvar)
-        avisos.append(
-            f"La escala de la reactiva de {nombre!r} no se pudo verificar con los datos ({inferidas.q_decision}); "
-            f"se usó la regla por nombre ({regla.nota})."
-        )
+        reactiva_avisada = True
+        creible, motivo = _regla_de_reactiva_creible(inferidas, regla)
+        if creible:
+            final = con_reactiva_de_regla(inferidas, regla.q_a_kvar)
+            avisos.append(
+                f"La escala de la reactiva de {nombre!r} no se pudo verificar con los datos ({inferidas.q_decision}); "
+                f"se usó la regla por nombre ({regla.nota})."
+            )
+        else:
+            avisos.append(
+                f"La escala de la reactiva de {nombre!r} no se pudo verificar con los datos ({inferidas.q_decision}) "
+                f"y la regla por nombre no es creíble ({motivo}); se conservó la inferida (x{inferidas.q_a_kvar:g} "
+                "a kvar): confirmar las unidades."
+            )
     elif regla is not None and regla.q_a_kvar != inferidas.q_a_kvar:
         avisos.append(
             f"La reactiva de {nombre!r} difiere de la regla por nombre ({regla.nota}): los datos indican "
@@ -304,10 +350,9 @@ def _reconciliar_con_regla(
             f"x{inferidas.p_a_kw:g} a kW; se usó lo inferido."
         )
     if final.confianza != "alta":
-        ya_avisada = final is not inferidas  # el aviso de la reactiva con regla ya explicó ese motivo
-        claves = ("puntos_discrepantes", "contador", "contador_reactivo") + (() if ya_avisada else ("reactiva",))
+        claves = ("puntos_discrepantes", "contador", "contador_reactivo") + (() if reactiva_avisada else ("reactiva",))
         motivos = "; ".join(str(final.evidencia[k]) for k in claves if k in final.evidencia)
-        if motivos or not ya_avisada:
+        if motivos or not reactiva_avisada:
             avisos.append(
                 f"Unidades de {nombre!r} con confianza {final.confianza}: {motivos or 'verificación parcial'}."
             )

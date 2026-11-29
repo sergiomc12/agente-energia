@@ -67,12 +67,16 @@ def _no_determinable(motivo: str) -> UnidadesNoDeterminables:
 
 
 def con_reactiva_de_regla(inferidas: UnidadesInferidas, q_a_kvar: float) -> UnidadesInferidas:
-    """Copia de `inferidas` con la escala de la reactiva de una regla; el contador reactivo la acompaña."""
+    """Copia de `inferidas` con la escala de la reactiva de una regla; el contador reactivo la acompaña.
+
+    Deja constancia en la evidencia (`fuente_reactiva`) de que esa escala viene de la regla y no de los datos.
+    """
+    evidencia = inferidas.evidencia | {"fuente_reactiva": "regla por nombre"}
     if "contador_reactivo" in inferidas.evidencia:  # su escala no se pudo verificar: no hay nada que acompañar
-        return replace(inferidas, q_a_kvar=q_a_kvar)
+        return replace(inferidas, q_a_kvar=q_a_kvar, evidencia=evidencia)
     factor = q_a_kvar / inferidas.q_a_kvar
     contador = 10.0 ** round(math.log10(inferidas.contador_reactivo_a_kvarh * factor))
-    return replace(inferidas, q_a_kvar=q_a_kvar, contador_reactivo_a_kvarh=contador)
+    return replace(inferidas, q_a_kvar=q_a_kvar, contador_reactivo_a_kvarh=contador, evidencia=evidencia)
 
 
 def _decada_unica(razon_por_decada: dict[float, float], ventana: tuple[float, float]) -> float | None:
@@ -102,15 +106,26 @@ def _umbral_corriente(corriente: pd.Series) -> float:
 def _razon_contador_sobre_integral(
     df: pd.DataFrame, contadores: list[str], potencia: str, escala_kw: float, tope_horas: float
 ) -> float:
-    """Avance de los contadores (unidades crudas) dividido entre la integral de |potencia| (kWh o kvarh)."""
-    avance = integral = 0.0
+    """Avance de los contadores (unidades crudas) dividido entre la integral de |potencia| (kWh o kvarh).
+
+    El contador avanza también durante los huecos, pero la potencia solo se integra donde hay lecturas (cada paso
+    topado en `tope_horas`): la integral se extrapola al tiempo total que recorre el contador, suponiendo que la
+    potencia media de los huecos es la de los datos presentes. Sin eso, con muchos datos perdidos el cociente
+    sale de la ventana y un contador en Wh se daba por kWh.
+    """
+    avance = integral = total_h = cubierto_h = 0.0
     for _, bruto in df.sort_values(["punto", "ts"]).groupby("punto"):
         punto = bruto.drop_duplicates("ts", keep="last").set_index("ts")
         for columna in contadores:
             avance += float(incrementos_contador(punto[columna]).sum())
-        horas = punto.index.to_series().diff().dt.total_seconds().div(3600).clip(upper=tope_horas).fillna(0.0)
+        pasos = punto.index.to_series().diff().dt.total_seconds().div(3600).fillna(0.0)
+        horas = pasos.clip(upper=tope_horas)
+        total_h += float(pasos.sum())
+        cubierto_h += float(horas.sum())
         integral += float((punto[potencia].abs().fillna(0.0) * escala_kw * horas).sum())
-    return avance / integral if integral > 0 else float("nan")
+    if integral <= 0 or cubierto_h <= 0:
+        return float("nan")
+    return avance / (integral * total_h / cubierto_h)
 
 
 def _decada_del_contador(razon: float) -> float | None:

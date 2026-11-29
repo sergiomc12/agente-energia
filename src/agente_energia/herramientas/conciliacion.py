@@ -42,7 +42,10 @@ MIN_FILAS_POR_DIA = 4  # piso del número de lecturas por día; el mínimo real 
 FRACCION_FILAS_POR_DIA = 0.8
 R2_MINIMO = 0.25
 MARGEN_CONSISTENTE = 0.10  # «consistente» exige que todo el intervalo de confianza esté en 1 +/- este margen
-SIGMAS_INTERVALO = 2.0
+MIN_DIAS_ABSOLUTO = 5  # con menos días la regresión no tiene grados de libertad, se pida lo que se pida
+REZAGOS_MINIMOS = 7  # error estándar robusto (Newey-West): al menos una semana, por el ciclo semanal
+MIN_DIAS_EFECTIVOS = 10  # días independientes equivalentes necesarios para afirmar algo (simulado: ver AGENTS.md)
+MAX_AUTOCORRELACION = 0.95
 
 
 @dataclass(frozen=True)
@@ -75,6 +78,7 @@ class GananciaPadre:
     factor_padre: float  # 1 / ganancia, solo cuando el padre marca de menos; NaN en otro caso
     interpretacion: Literal["consistente", "padre_subestima", "padre_mayor_que_hijos", "no_determinable"]
     motivo: str = ""
+    n_efectivo: float = float("nan")  # días independientes equivalentes (descontada la autocorrelación)
 
 
 def _ajustar_no_negativo(x: np.ndarray, y: np.ndarray) -> np.ndarray:
@@ -328,6 +332,7 @@ def conciliar(
     x = datos[columnas].to_numpy(dtype=float)
     y = datos["__ref__"].to_numpy(dtype=float) / factor_perdidas
     usados = tuple(str(m) for m in datos.index)
+    avisos += _avisos_de_medidores_sin_energia(columnas, x)
     sin_factores = _evaluar("sin factores", columnas, x, y, lambda a, b: np.ones(a.shape[1]))
     if len(datos) < MIN_MESES:
         avisos.append(f"Solo hay {len(datos)} meses en común y se necesitan al menos {MIN_MESES} para conciliar.")
@@ -373,12 +378,23 @@ def conciliar(
     return ResultadoConciliacion(estado, elegido, tuple(modelos), causas, tuple(avisos), usados, descartados, residuos)
 
 
+def _avisos_de_medidores_sin_energia(columnas: list[str], x: np.ndarray) -> list[str]:
+    muertos = [c for c, norma in zip(columnas, np.linalg.norm(x, axis=0), strict=True) if norma == 0]
+    if not muertos:
+        return []
+    return [
+        f"Medidor sin energía en todos los meses: {', '.join(map(str, muertos))} (¿contador congelado o "
+        "desconectado?). No aporta nada al ajuste, no se le puede estimar un factor y queda fuera del ajuste "
+        "libre por medidor."
+    ]
+
+
 def _modelo_por_medidor(
     columnas: list[str], x: np.ndarray, y: np.ndarray, n_meses: int
 ) -> tuple[ModeloConciliacion | None, list[str]]:
     """Ajuste libre de un factor por medidor, solo con meses de sobra y medidores distinguibles."""
     k = len(columnas)
-    if k < 2:
+    if k < 2 or (np.linalg.norm(x, axis=0) == 0).any():  # sin energía: ver _avisos_de_medidores_sin_energia
         return None, []
     if n_meses < k + MESES_EXTRA_POR_MEDIDOR:
         return None, [
@@ -413,6 +429,20 @@ def _sin_resultado(n: int, motivo: str) -> GananciaPadre:
 
 
 def _exigir_puntos_y_columna(df: pd.DataFrame, padre: str, hijos: list[str], columna: str) -> None:
+    repetidos = sorted({h for h in hijos if hijos.count(h) > 1})
+    if not hijos or padre in hijos or repetidos:
+        if not hijos:
+            problema = "la lista de hijos está vacía"
+        elif padre in hijos:
+            problema = f"el padre {padre!r} figura entre sus hijos"
+        else:
+            problema = f"hay hijos repetidos: {repetidos}"
+        raise ErrorDatos(
+            f"ERROR: {problema}.\n"
+            "WHY: un hijo repetido cuenta doble y el padre entre sus hijos se compararía consigo mismo: la "
+            "ganancia saldría falsa sin ningún aviso.\n"
+            "FIX: pasar el padre y, aparte, una lista de hijos distintos y no vacía."
+        )
     if columna not in df.columns:
         raise ErrorDatos(
             f"ERROR: no existe la columna '{columna}'.\n"
@@ -478,6 +508,7 @@ def estimar_ganancia_padre(
     datos degenerados, «no_determinable» con su `motivo`. El mínimo de lecturas por día se adapta a la cadencia.
     """
     _exigir_puntos_y_columna(df, padre, hijos, columna)
+    min_dias = max(min_dias, MIN_DIAS_ABSOLUTO)
     medias = _medias_diarias(df, padre, hijos, horas, columna)
     if medias is None:
         return _sin_resultado(0, f"ninguno de los medidores tiene lecturas válidas de '{columna}'")
@@ -489,24 +520,62 @@ def estimar_ganancia_padre(
             f"solo {n} días con lecturas suficientes en todos los medidores (el padre, al menos {minimo}); "
             f"se necesitan {min_dias}",
         )
-    x = diario[hijos].sum(axis=1).to_numpy()
-    y = diario[padre].to_numpy()
+    return _ganancia_diaria(diario[hijos].sum(axis=1).to_numpy(), diario[padre].to_numpy())
+
+
+def _varianza_robusta(diseno: np.ndarray, residuos: np.ndarray) -> np.ndarray:
+    """Covarianza de los coeficientes con errores estándar de Newey-West (robusta a la autocorrelación)."""
+    n = len(residuos)
+    rezagos = min(max(REZAGOS_MINIMOS, int(4 * (n / 100) ** (2 / 9))), n // 3)
+    scores = diseno * residuos[:, None]
+    medio = scores.T @ scores
+    for j in range(1, rezagos + 1):
+        gamma = scores[j:].T @ scores[:-j]
+        medio += (1 - j / (rezagos + 1)) * (gamma + gamma.T)
+    inversa = np.linalg.inv(diseno.T @ diseno)
+    return inversa @ medio @ inversa * n / (n - 2)
+
+
+def _valor_critico(grados: float) -> float:
+    """Valor crítico de Student al 95 % (aproximación de Cornish-Fisher, buena para 3 o más grados de libertad)."""
+    return 1.96 + 2.37 / grados + 2.8 / grados**2
+
+
+def _ganancia_diaria(x: np.ndarray, y: np.ndarray) -> GananciaPadre:
+    """Regresión `y = ganancia x + c` sobre medias diarias, con intervalo robusto a la autocorrelación.
+
+    Los días de un local no son independientes (clima, semanas): con el error estándar ordinario un padre bien
+    calibrado salía «descalibrado» hasta en el 13-18 % de las simulaciones. Se usa Newey-West, un valor crítico
+    de Student con los días independientes equivalentes, y no se afirma nada si equivalen a muy pocos.
+    """
+    n = len(x)
     if np.ptp(x) <= 1e-9 * max(1.0, float(np.abs(x).mean())) or np.ptp(y) <= 1e-9 * max(1.0, float(np.abs(y).mean())):
         quien = "los hijos" if np.ptp(x) <= np.ptp(y) else "el padre"
         return _sin_resultado(n, f"{quien} no varía entre días: no hay con qué estimar la respuesta")
     diseno = np.column_stack([x, np.ones(n)])
     beta, *_ = np.linalg.lstsq(diseno, y, rcond=None)
     residuos = y - diseno @ beta
-    error = math.sqrt(float(residuos @ residuos) / (n - 2) * np.linalg.inv(diseno.T @ diseno)[0, 0])
-    r2 = 1 - float(residuos @ residuos) / float(((y - y.mean()) ** 2).sum())
+    suma_cuadrados = float(residuos @ residuos)
+    error = math.sqrt(max(float(_varianza_robusta(diseno, residuos)[0, 0]), 0.0))
+    r2 = 1 - suma_cuadrados / float(((y - y.mean()) ** 2).sum())
+    rho = min(max(float(residuos[1:] @ residuos[:-1]) / suma_cuadrados, 0.0), MAX_AUTOCORRELACION)
+    n_efectivo = n * (1 - rho) / (1 + rho)
+    critico = _valor_critico(max(n_efectivo - 2, 3.0))
     ganancia = float(beta[0])
-    interpretacion, motivo = _interpretar(ganancia, error, r2)
+    if n_efectivo < MIN_DIAS_EFECTIVOS:
+        interpretacion, motivo = (
+            "no_determinable",
+            f"los días no son independientes (autocorrelación {rho:.2f}): {n} días equivalen a ~{n_efectivo:.0f} "
+            f"independientes y se necesitan {MIN_DIAS_EFECTIVOS}",
+        )
+    else:
+        interpretacion, motivo = _interpretar(ganancia, error, r2, critico)
     factor_padre = 1 / ganancia if interpretacion == "padre_subestima" else float("nan")
-    return GananciaPadre(ganancia, error, r2, n, factor_padre, interpretacion, motivo)
+    return GananciaPadre(ganancia, error, r2, n, factor_padre, interpretacion, motivo, n_efectivo)
 
 
-def _interpretar(ganancia: float, error: float, r2: float) -> tuple[str, str]:
-    inferior, superior = ganancia - SIGMAS_INTERVALO * error, ganancia + SIGMAS_INTERVALO * error
+def _interpretar(ganancia: float, error: float, r2: float, critico: float) -> tuple[str, str]:
+    inferior, superior = ganancia - critico * error, ganancia + critico * error
     intervalo = f"intervalo de confianza {inferior:.2f} a {superior:.2f}"
     if r2 < R2_MINIMO or ganancia <= 0:
         return "no_determinable", f"el padre casi no responde a los hijos (R² {r2:.2f}, ganancia {ganancia:.2f})"

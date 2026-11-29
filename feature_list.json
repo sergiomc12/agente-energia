@@ -23,7 +23,7 @@
     {
       "id": "F04",
       "titulo": "Calidad de datos: huecos y lecturas físicamente imposibles (kW > kVA)",
-      "prueba": ["tests/test_calidad.py", "tests/test_calidad_diaria.py"]
+      "prueba": ["tests/test_calidad.py", "tests/test_calidad_diaria.py", "tests/test_calidad_robustez.py"]
     },
     {
       "id": "F05",

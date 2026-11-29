@@ -53,6 +53,13 @@ def test_una_prueba_fallida_no_se_reintenta():
     assert len(llamadas) == 1
 
 
+def test_una_lista_de_pruebas_vacia_no_cuenta_como_verificada():
+    # con prueba = [] pytest corría la suite completa y marcaba la funcionalidad «VERIFICADA» sin tener prueba propia
+    ejecutar, llamadas = ejecutor_con_codigos(0)
+    assert verificar.estado({"prueba": []}, ejecutar=ejecutar) == ("PENDIENTE", "")
+    assert llamadas == []
+
+
 def test_el_estado_distingue_el_crash_de_la_falla():
     ejecutar, _ = ejecutor_con_codigos(VIOLACION_DE_ACCESO)
     resultado, detalle = verificar.estado({"prueba": ["tests/x.py"]}, ejecutar=ejecutar)

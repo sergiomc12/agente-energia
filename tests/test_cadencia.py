@@ -54,11 +54,13 @@ def test_resumen_de_huecos_con_cadencia_de_cinco_minutos():
     resumen = resumen_huecos(indice)
     assert resumen.cadencia_min == 5.0
     assert resumen.n_huecos == 1 and resumen.minutos_faltantes == 5
-    assert resumen.huecos_de_un_minuto == 1  # una sola muestra faltante: cadencia, no pérdida real
+    # con cadencias de 5 min o más una muestra ausente SÍ es pérdida: solo las etiquetas de minuto salteadas de
+    # un analizador de ~62 s (cadencia de 1 a 2 min) se toleran como artefacto de cadencia
+    assert resumen.huecos_de_un_minuto == 1 and resumen.minutos_perdidos == 5
 
 
 def test_resumen_de_huecos_con_cadencia_de_cinco_minutos_y_una_perdida_real():
     indice = pd.date_range("2026-04-01", periods=60, freq="5min").delete([10, 30, 31, 32])
     resumen = resumen_huecos(indice)
     assert resumen.n_huecos == 2 and resumen.minutos_faltantes == 20
-    assert resumen.minutos_perdidos == 15 and resumen.huecos_largos == 0
+    assert resumen.minutos_perdidos == 20 and resumen.huecos_largos == 0

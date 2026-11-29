@@ -29,7 +29,19 @@ def inferir_cadencia(indice: pd.DatetimeIndex | pd.Series) -> float:
     return float(np.percentile(pasos_min, PERCENTIL_CADENCIA, method="lower"))
 
 
+def cadencias_por_punto(df: pd.DataFrame) -> dict:
+    """Cadencia inferida de cada punto de una tabla con columnas `punto` y `ts` (se omiten los de una sola marca)."""
+    return {punto: inferir_cadencia(ts) for punto, ts in df.groupby("punto")["ts"] if ts.nunique() > 1}
+
+
 def cadencia_del_conjunto(df: pd.DataFrame) -> float:
-    """Cadencia típica de una tabla con columnas `punto` y `ts`: la mediana de la de cada punto (1 si no hay)."""
-    cadencias = [inferir_cadencia(g) for _, g in df.groupby("punto")["ts"] if g.nunique() > 1]
-    return float(np.median(cadencias)) if cadencias else 1.0
+    """La cadencia más frecuente entre los puntos (a igualdad, la menor); 1 si no hay ninguna.
+
+    Es siempre la cadencia real de algún punto: un promedio o una mediana entre puntos de 1 y 15 minutos daría
+    8, que no corresponde a ninguno. Para opinar sobre un punto hay que usar `cadencias_por_punto`.
+    """
+    valores = pd.Series(list(cadencias_por_punto(df).values()), dtype=float)
+    if valores.empty:
+        return 1.0
+    frecuencias = valores.value_counts()
+    return float(min(frecuencias[frecuencias == frecuencias.max()].index))

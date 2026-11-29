@@ -8,6 +8,7 @@ from agente_energia.errores import ErrorDatos
 from agente_energia.herramientas.conciliacion import (
     ModeloConciliacion,
     _avisos_del_ajuste_libre,
+    _ganancia_diaria,
     conciliar,
     estimar_ganancia_padre,
 )
@@ -44,6 +45,8 @@ def test_un_factor_por_medidor_necesita_meses_de_sobra(cuatro):
     referencia = (cuatro["A"] + 2 * cuatro["B"] + 0.8 * cuatro["C"] + cuatro["D"]) * 1.02
     corto = conciliar(cuatro.head(5), referencia.head(5), factor_perdidas=1.02)
     assert "factor por medidor" not in {m.nombre for m in corto.alternativas}
+    largo = conciliar(cuatro, referencia, factor_perdidas=1.02)  # 6 meses = k + 2: ya se ofrece
+    assert "factor por medidor" in {m.nombre for m in largo.alternativas}
 
 
 def test_si_varias_explicaciones_ajustan_igual_se_avisa_que_no_se_sabe_cual_medidor(dos):
@@ -210,3 +213,70 @@ def test_el_factor_del_padre_solo_se_da_cuando_marca_de_menos():
     menor = estimar_ganancia_padre(datos_padre_hijos(0.5), "PADRE", ["H1", "H2"])
     assert np.isnan(mayor.factor_padre)
     assert menor.factor_padre == pytest.approx(2.0, rel=0.2)
+
+
+# --- medidor sin energía, hijos inválidos, pocos días (2.ª revisión) -----------------------------------------------
+
+
+def test_un_medidor_con_cero_energia_en_todos_los_meses_no_rompe_el_ajuste():
+    # un contador congelado da 0 kWh cada mes; con meses de sobra el ajuste libre hacía 0/0 en la condición
+    meses = pd.period_range("2026-04", periods=8, freq="M")
+    rng = np.random.default_rng(4)
+    a = 90_000 + rng.normal(0, 6_000, 8)
+    b = 65_000 + rng.normal(0, 5_000, 8)
+    entradas = pd.DataFrame({"A": a, "B": b, "C": np.zeros(8)}, index=meses)
+    resultado = conciliar(entradas, pd.Series((a + b) * 1.02, index=meses), factor_perdidas=1.02)
+    assert any("C" in aviso and "sin energía" in aviso for aviso in resultado.advertencias)
+
+
+@pytest.mark.parametrize("hijos", [["H1", "H1", "H2"], ["PADRE", "H1", "H2"], []])
+def test_una_lista_de_hijos_invalida_da_error_accionable(hijos):
+    # un hijo repetido contaba doble y daba una ganancia de 0,11 sin avisar; el padre entre sus hijos reventaba
+    with pytest.raises(ErrorDatos) as error:
+        estimar_ganancia_padre(datos_padre_hijos(0.5, dias=30), "PADRE", hijos)
+    assert "FIX" in str(error.value)
+
+
+def test_con_dos_dias_la_ganancia_no_divide_por_cero():
+    resultado = estimar_ganancia_padre(datos_padre_hijos(0.5, dias=2), "PADRE", ["H1", "H2"], min_dias=2)
+    assert resultado.interpretacion == "no_determinable" and resultado.motivo
+
+
+def serie_ar1(n, rho, rng):
+    ruido = rng.normal(0, 1, n)
+    serie = np.zeros(n)
+    for t in range(1, n):
+        serie[t] = rho * serie[t - 1] + ruido[t]
+    return serie
+
+
+def medias_diarias_autocorrelacionadas(ganancia, n, rho, rng):
+    """Medias diarias de hijos y carga sin medir persistentes (clima, semanas): el caso que rompe el error OLS."""
+    hijos = 60 + 10 * serie_ar1(n, rho, rng)
+    sin_medir = 20 + 5 * serie_ar1(n, rho, rng)
+    return hijos, ganancia * (hijos + sin_medir) + rng.normal(0, 0.5, n)
+
+
+def test_con_dias_autocorrelacionados_un_padre_bien_calibrado_casi_nunca_sale_descalibrado():
+    rng = np.random.default_rng(7)
+    falsos = 0
+    for _ in range(200):
+        x, y = medias_diarias_autocorrelacionadas(1.0, 60, 0.8, rng)
+        falsos += _ganancia_diaria(x, y).interpretacion in ("padre_subestima", "padre_mayor_que_hijos")
+    assert falsos / 200 <= 0.07  # con el error estándar ordinario salía en ~13 % de las corridas
+
+
+def test_con_dias_autocorrelacionados_un_padre_que_marca_la_mitad_se_sigue_detectando():
+    rng = np.random.default_rng(8)
+    detectados = 0
+    for _ in range(100):
+        x, y = medias_diarias_autocorrelacionadas(0.5, 120, 0.8, rng)
+        detectados += _ganancia_diaria(x, y).interpretacion == "padre_subestima"
+    assert detectados >= 90
+
+
+def test_si_los_dias_equivalen_a_muy_pocos_independientes_no_se_afirma_nada():
+    rng = np.random.default_rng(9)
+    x, y = medias_diarias_autocorrelacionadas(1.0, 40, 0.97, rng)
+    resultado = _ganancia_diaria(x, y)
+    assert resultado.interpretacion == "no_determinable" and "independientes" in resultado.motivo
