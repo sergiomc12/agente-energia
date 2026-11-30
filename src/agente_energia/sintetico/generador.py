@@ -1,4 +1,4 @@
-"""Datos sintéticos con la misma forma y los mismos defectos que el CSV real del cliente.
+"""Datos sintéticos con la misma forma y los mismos defectos que el CSV real de un local.
 
 Sirve para probar y evaluar sin datos de terceros: cada sede trae un medidor general, un chiller y dos
 tableros de alumbrado, más una carga base SIN submedidor (el general consume más que la suma de sus hijos).
