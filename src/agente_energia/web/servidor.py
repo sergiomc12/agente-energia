@@ -91,6 +91,7 @@ class _Manejador(BaseHTTPRequestHandler):
     server_version = "AgenteEnergia"
     sys_version = ""
     timeout = TIEMPO_DE_ESPERA_S  # una conexión que no termina su petición se corta: no ocupa un hilo para siempre
+    _solo_cabeceras = False  # HEAD: las mismas cabeceras que GET, sin cuerpo
 
     def log_message(self, formato, *args):  # el registro por defecto va a stderr y ensucia la demo
         pass
@@ -108,7 +109,8 @@ class _Manejador(BaseHTTPRequestHandler):
         self.send_header("Content-Type", tipo)
         self.send_header("Content-Length", str(len(cuerpo)))
         self.end_headers()
-        self.wfile.write(cuerpo)
+        if not self._solo_cabeceras:
+            self.wfile.write(cuerpo)
 
     def _json(self, estado: int, datos: object) -> None:
         try:
@@ -191,6 +193,14 @@ class _Manejador(BaseHTTPRequestHandler):
         self._json(
             404, _error("no existe esa ruta.", "solo hay tres archivos y la API.", "volver a la página principal.")
         )
+
+    def do_HEAD(self):  # noqa: N802
+        """HEAD es GET sin cuerpo (RFC 9110): lo usan los verificadores de enlaces y de disponibilidad."""
+        self._solo_cabeceras = True
+        try:
+            self.do_GET()
+        finally:
+            self._solo_cabeceras = False
 
     def _servir_estatico(self, ruta: str) -> None:
         nombre, tipo = ESTATICOS[ruta]

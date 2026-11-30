@@ -165,3 +165,32 @@ def test_metodos_no_permitidos_dan_405(servidor):
     cliente, _ = servidor
     assert cliente.pedir("DELETE", "/api/analisis/x")[0] in (405, 501)
     assert cliente.pedir("PUT", "/api/analisis", {"pregunta": "x"})[0] in (405, 501)
+
+
+def test_head_devuelve_las_mismas_cabeceras_que_get_y_ningun_cuerpo(servidor):
+    cliente, _ = servidor
+    estado_get, cab_get, cuerpo_get = cliente.pedir("GET", "/")
+    estado, cabeceras, cuerpo = cliente.pedir("HEAD", "/")
+    assert estado == estado_get == 200 and cuerpo == b""
+    assert cabeceras["Content-Length"] == str(len(cuerpo_get)) == cab_get["Content-Length"]
+    assert cabeceras["Content-Type"] == cab_get["Content-Type"]
+    assert "script-src 'self'" in cabeceras["Content-Security-Policy"]
+
+
+def test_head_conserva_las_defensas_de_host(servidor):
+    cliente, _ = servidor
+    estado, _, cuerpo = cliente.pedir("HEAD", "/", host="evil.example.com")
+    assert estado == 403 and cuerpo == b""
+
+
+def test_head_de_una_ruta_inexistente_es_404_sin_cuerpo(servidor):
+    cliente, _ = servidor
+    estado, _, cuerpo = cliente.pedir("HEAD", "/no-existe")
+    assert estado == 404 and cuerpo == b""
+
+
+def test_un_head_no_deja_la_conexion_sin_cuerpo_para_el_siguiente_get(servidor):
+    cliente, _ = servidor
+    cliente.pedir("HEAD", "/")
+    estado, _, cuerpo = cliente.pedir("GET", "/")
+    assert estado == 200 and b"<title>x</title>" in cuerpo
