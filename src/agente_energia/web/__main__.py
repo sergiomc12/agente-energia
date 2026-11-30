@@ -9,7 +9,8 @@ el arranque lo avisa.
 import argparse
 import sys
 
-from agente_energia.agente.cliente import ClienteOpenAI
+from agente_energia.agente.casete import Casete, ClienteGrabador, ClienteReproductor
+from agente_energia.agente.cliente import ClienteLLM, ClienteOpenAI
 from agente_energia.agente.contexto import ContextoLocal
 from agente_energia.errores import ErrorDatos
 from agente_energia.herramientas.ahorro import Tarifa
@@ -39,7 +40,20 @@ def _argumentos(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--trazas", help="carpeta donde guardar una traza JSONL por análisis (contiene datos del local)"
     )
-    return parser.parse_args(argv)
+    casete = parser.add_mutually_exclusive_group()
+    casete.add_argument("--grabar", metavar="RUTA", help="usa el modelo real y graba sus respuestas en este archivo")
+    casete.add_argument(
+        "--repetir",
+        metavar="RUTA",
+        help="sin modelo: reproduce una grabación; las herramientas y el verificador de cifras corren de verdad",
+    )
+    parser.add_argument(
+        "--retardo-demo", type=float, default=0.0, help="con --repetir, segundos de espera por respuesta (ritmo real)"
+    )
+    args = parser.parse_args(argv)
+    if args.retardo_demo and not args.repetir:
+        parser.error("--retardo-demo solo tiene sentido con --repetir")
+    return args
 
 
 def _contexto(args: argparse.Namespace) -> ContextoLocal:
@@ -63,21 +77,33 @@ def _avisar_si_no_es_local(*clientes: ClienteOpenAI | None) -> None:
             )
 
 
+def _clientes(args: argparse.Namespace) -> tuple[ClienteLLM, ClienteLLM | None]:
+    """El modelo y el revisor: el real, el real grabando sus respuestas, o una grabación sin modelo."""
+    if args.repetir:
+        reproductor = ClienteReproductor(Casete.cargar(args.repetir), retardo_s=args.retardo_demo)
+        return reproductor, None if args.sin_revisor else reproductor
+    cliente = ClienteOpenAI.desde_entorno(timeout_s=TIMEOUT_DEL_MODELO_S)
+    revisor = (
+        None
+        if args.sin_revisor
+        else ClienteOpenAI.desde_entorno(prefijo="AGENTE_REVISOR", timeout_s=TIMEOUT_DEL_MODELO_S)
+    )
+    if args.grabar:
+        grabacion = Casete.abrir(args.grabar)
+        return ClienteGrabador(cliente, grabacion), None if revisor is None else ClienteGrabador(revisor, grabacion)
+    return cliente, revisor
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _argumentos(sys.argv[1:] if argv is None else argv)
     try:
         contexto = _contexto(args)
-        cliente = ClienteOpenAI.desde_entorno(timeout_s=TIMEOUT_DEL_MODELO_S)
-        revisor = (
-            None
-            if args.sin_revisor
-            else ClienteOpenAI.desde_entorno(prefijo="AGENTE_REVISOR", timeout_s=TIMEOUT_DEL_MODELO_S)
-        )
+        cliente, revisor = _clientes(args)
         httpd = construir_aplicacion(
             contexto,
             cliente,
             revisor,
-            nombre_modelo=cliente.modelo,
+            nombre_modelo=f"{cliente.modelo} (respuestas grabadas)" if args.repetir else cliente.modelo,
             puerto=args.puerto,
             carpeta_trazas=args.trazas,
         )

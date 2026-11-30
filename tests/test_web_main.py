@@ -68,3 +68,69 @@ def test_sin_revisor_y_con_nombre(monkeypatch):
     monkeypatch.setattr(arranque, "construir_aplicacion", falso)
     assert arranque.main(["--demo", "--sin-revisor", "--nombre", "Mi local"]) == 0
     assert recibido["revisor"] is None and recibido["contexto"].nombre == "Mi local"
+
+
+# --- grabar y repetir las respuestas del modelo (demostración sin GPU) -------------------------------------------
+
+
+def _grabacion(tmp_path):
+    from agente_energia.agente.casete import Casete, ClienteGrabador
+    from agente_energia.agente.cliente import ClienteGuionado
+    from agente_energia.agente.mensajes import RespuestaLLM
+
+    ruta = tmp_path / "demo.json"
+    ClienteGrabador(ClienteGuionado([RespuestaLLM("hola", (), 1, 1, 0.1)]), Casete.abrir(ruta)).completar(
+        [{"role": "user", "content": "q"}]
+    )
+    return ruta
+
+
+def _capturar_aplicacion(monkeypatch):
+    recibido = {}
+
+    def falso(contexto, cliente, revisor, nombre_modelo, puerto, **kwargs):
+        recibido.update(cliente=cliente, revisor=revisor, modelo=nombre_modelo)
+        return _ServidorFalso()
+
+    monkeypatch.setattr(arranque, "construir_aplicacion", falso)
+    return recibido
+
+
+def test_repetir_arranca_sin_ningun_modelo_y_lo_dice_en_pantalla(tmp_path, monkeypatch):
+    from agente_energia.agente.casete import ClienteReproductor
+
+    monkeypatch.delenv("AGENTE_LLM_URL", raising=False)
+    recibido = _capturar_aplicacion(monkeypatch)
+    assert arranque.main(["--demo", "--repetir", str(_grabacion(tmp_path))]) == 0
+    assert isinstance(recibido["cliente"], ClienteReproductor) and recibido["revisor"] is recibido["cliente"]
+    assert "grabadas" in recibido["modelo"]
+
+
+def test_repetir_con_sin_revisor_no_pasa_revisor(tmp_path, monkeypatch):
+    recibido = _capturar_aplicacion(monkeypatch)
+    arranque.main(["--demo", "--repetir", str(_grabacion(tmp_path)), "--sin-revisor"])
+    assert recibido["revisor"] is None
+
+
+def test_repetir_una_grabacion_inexistente_termina_con_codigo_2(tmp_path, capsys):
+    assert arranque.main(["--demo", "--repetir", str(tmp_path / "no_existe.json")]) == 2
+    assert "FIX" in capsys.readouterr().err
+
+
+def test_grabar_y_repetir_son_excluyentes(tmp_path):
+    with pytest.raises(SystemExit):
+        arranque.main(["--demo", "--grabar", str(tmp_path / "a.json"), "--repetir", str(tmp_path / "b.json")])
+
+
+def test_grabar_envuelve_al_modelo_y_al_revisor_en_la_misma_grabacion(tmp_path, monkeypatch):
+    from agente_energia.agente.casete import ClienteGrabador
+
+    monkeypatch.setenv("AGENTE_LLM_URL", "http://127.0.0.1:1/v1")
+    recibido = _capturar_aplicacion(monkeypatch)
+    assert arranque.main(["--demo", "--grabar", str(tmp_path / "g.json")]) == 0
+    assert isinstance(recibido["cliente"], ClienteGrabador) and isinstance(recibido["revisor"], ClienteGrabador)
+
+
+def test_el_retardo_de_la_demo_solo_tiene_sentido_al_repetir(tmp_path):
+    with pytest.raises(SystemExit):
+        arranque.main(["--demo", "--retardo-demo", "2"])
