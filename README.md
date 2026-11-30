@@ -13,6 +13,20 @@ En la interfaz, cada cifra del informe se subraya y enlaza con el paso de la her
 
 > **Qué no garantiza.** Que una cifra exista en la evidencia no prueba que la frase diga algo correcto: el modelo puede atar una cifra real a la magnitud equivocada. Se vigilan el año, el mes y el evento; no todas las confusiones. Por eso las frases de ahorro las escribe el código y el modelo solo las copia.
 
+**Pruébalo ahora, sin instalar nada ni tener GPU:** <https://energia.racinghorse.net> (demostración con datos sintéticos; reproduce respuestas grabadas del modelo mientras las herramientas y el verificador corren en vivo; ver [docs/DESPLIEGUE.md](docs/DESPLIEGUE.md)).
+
+## Cómo sabemos que funciona
+
+Locales sintéticos con anomalías inyectadas de verdad conocida que ningún sistema ve, tres sistemas puntuados con el mismo emparejador:
+
+| Sistema | Corridas | Precisión | Recall | Hallazgos inventados | Cifras con respaldo |
+|---|---|---|---|---|---|
+| Línea base estadística (detectores sin modelo) | 6 | 100 % | 100 % | 0 | n/a |
+| Modelo solo, sin herramientas | 6 | 54,5 % | 75,0 % | 15 | n/a |
+| **Agente con herramientas** | 18 | **100 %** | 94,4 % | **0** | **100 %** |
+
+Lo que esto dice, sin adornos: **el agente no inventa**. En 36 corridas repartidas en tres tandas no dio un solo hallazgo falso, mientras que el modelo solo inventó 15 en 6. Lo que no dice: el agente comparte herramientas con la línea base, así que no «detecta más» que ella; añade la explicación y la verificación de cada cifra. Su recall depende además de que el modelo deje la lista final (en una de 18 corridas no la dejó). Son 6 locales: las diferencias de pocos puntos no son concluyentes. Tandas completas, protocolo y reservas en [docs/evaluacion](docs/evaluacion/README.md).
+
 ## Estado
 
 `feature_list.json` declara cada funcionalidad y `scripts/verificar.py` dice cuáles tienen una prueba que pasa. Hoy hay **14 de 16 verificadas**: carga y limpieza, energía y hora punta, calidad, conciliación con la factura, inferencia de unidades y cadencia, esquemas de CSV de otros locales, anomalías, reactiva y ahorro, lectura de recibos, el agente con verificador y revisor, la interfaz y el arnés de evaluación. Pendiente: lectura del unifilar (F09, F15). Cobertura de pruebas: 99 %.
@@ -31,6 +45,8 @@ python -m agente_energia.evaluacion            # línea base, LLM solo y agente 
 ```powershell
 python -m agente_energia.web --demo --repetir demo/grabacion.json
 ```
+
+(Para publicar la demostración detrás de un proxy con HTTPS: `--dominio-publico`, que solo se admite con `--demo --repetir` y una grabación hecha con datos sintéticos; ver [docs/DESPLIEGUE.md](docs/DESPLIEGUE.md).)
 
 `demo/grabacion.json` guarda lo que respondió **de verdad** Qwen3.5-9B a las tres preguntas sugeridas de la interfaz (se grabó con `--grabar`). Al reproducirlo, las herramientas y el verificador de cifras corren en vivo sobre los datos sintéticos: si una cifra grabada ya no tuviera respaldo, se marcaría igual. Una pregunta que no está grabada da un mensaje claro y no inventa una respuesta. Con `--retardo-demo 1.5` imita el ritmo de un modelo.
 
@@ -51,6 +67,6 @@ Los datos del local no salen de la máquina salvo hacia el servidor de modelo qu
 
 ## Cómo se prueba
 
-Pruebas primero, cobertura de al menos 80 % (hoy 99 %). Los errores llevan siempre `ERROR` (qué pasó), `WHY` (por qué importa) y `FIX` (qué hacer). Hubo dos revisiones independientes (calidad y seguridad) de la interfaz y el agente; sus hallazgos verificados se corrigieron con prueba. Los defectos que encontró la propia ejecución con el modelo real (una cifra anual que era del periodo, una acción que el modelo no veía por un recorte) quedaron cubiertos por pruebas.
+Pruebas primero, cobertura de al menos 80 % (hoy 99 %). Los errores llevan siempre `ERROR` (qué pasó), `WHY` (por qué importa) y `FIX` (qué hacer). Hubo revisiones independientes de calidad y de seguridad del agente, la interfaz y la demostración pública, además de `gitleaks`, `bandit` y `pip-audit`; sus hallazgos verificados se corrigieron con prueba y todo está en [docs/SEGURIDAD.md](docs/SEGURIDAD.md), incluido lo que no se corrigió. Los defectos que encontró la propia ejecución con el modelo real (una cifra anual que era del periodo, una acción que el modelo no veía por un recorte) quedaron cubiertos por pruebas.
 
 Ver [AGENTS.md](AGENTS.md) para las convenciones, la estructura y lo que el agente garantiza y no garantiza.

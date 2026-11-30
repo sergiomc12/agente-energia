@@ -34,6 +34,12 @@ def _argumentos(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--semillas", type=int, nargs="+", default=[1, 2])
     parser.add_argument("--dias", type=int, default=14)
     parser.add_argument("--repeticiones", type=int, default=2, help="veces que corre cada sistema con modelo")
+    parser.add_argument(
+        "--repeticiones-modelo-solo",
+        type=int,
+        default=None,
+        help="veces que corre el modelo solo (por defecto, las de --repeticiones; 0 lo omite: es el sistema más lento)",
+    )
     parser.add_argument("--solo-linea-base", action="store_true", help="sin modelo de lenguaje")
     parser.add_argument("--sin-revisor", action="store_true", help="el agente sin revisor independiente")
     parser.add_argument(
@@ -44,6 +50,10 @@ def _argumentos(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument("--salida", default="salidas/evaluacion")
     return parser.parse_args(argv)
+
+
+def repeticiones_modelo_solo(args: argparse.Namespace) -> int:
+    return args.repeticiones if args.repeticiones_modelo_solo is None else args.repeticiones_modelo_solo
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -57,11 +67,12 @@ def main(argv: list[str] | None = None) -> int:
         except ErrorDatos as error:
             print(error, file=sys.stderr)
             return 2
-        sistemas["llm_solo"] = sistema_llm_solo(cliente)
+        if repeticiones_modelo_solo(args) > 0:
+            sistemas["llm_solo"] = sistema_llm_solo(cliente)
         sistemas["agente_con_herramientas"] = sistema_agente(cliente, revisor)
         print(f"Modelo: {cliente.modelo} en {cliente.url_visible}")
     casos = generar_casos(args.sedes, args.dias, tuple(args.semillas))
-    repeticiones = {"llm_solo": args.repeticiones, "agente_con_herramientas": args.repeticiones}
+    repeticiones = {"llm_solo": repeticiones_modelo_solo(args), "agente_con_herramientas": args.repeticiones}
     print(f"{len(casos)} casos, sistemas: {', '.join(sistemas)}", flush=True)
     resultados = evaluar(sistemas, casos, repeticiones=repeticiones)
     carpeta = Path(args.salida)

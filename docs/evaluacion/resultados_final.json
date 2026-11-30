@@ -1,0 +1,181 @@
+{
+ "linea_base_estadistica": {
+  "total": {
+   "verdaderos_positivos": 24,
+   "falsos_positivos": 0,
+   "falsos_negativos": 0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "f1": 1.0
+  },
+  "por_tipo": {
+   "consumo_nocturno": {
+    "verdaderos_positivos": 6,
+    "falsos_positivos": 0,
+    "falsos_negativos": 0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+   },
+   "pico_hora_punta": {
+    "verdaderos_positivos": 6,
+    "falsos_positivos": 0,
+    "falsos_negativos": 0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+   },
+   "contador_plano": {
+    "verdaderos_positivos": 6,
+    "falsos_positivos": 0,
+    "falsos_negativos": 0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+   },
+   "lectura_imposible": {
+    "verdaderos_positivos": 6,
+    "falsos_positivos": 0,
+    "falsos_negativos": 0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+   }
+  },
+  "corridas": 6,
+  "fallidas": 0,
+  "sin_resultados": false,
+  "segundos_medios": 0.13,
+  "tokens_entrada_medios": 0,
+  "tokens_salida_medios": 0,
+  "items_invalidos": 0,
+  "informes_aprobados": null,
+  "cifras_respaldadas": null,
+  "aguas_arriba": 12,
+  "errores": [],
+  "muestras_invalidas": []
+ },
+ "llm_solo": {
+  "total": {
+   "verdaderos_positivos": 18,
+   "falsos_positivos": 15,
+   "falsos_negativos": 6,
+   "precision": 0.5454545454545454,
+   "recall": 0.75,
+   "f1": 0.631578947368421
+  },
+  "por_tipo": {
+   "consumo_nocturno": {
+    "verdaderos_positivos": 6,
+    "falsos_positivos": 7,
+    "falsos_negativos": 0,
+    "precision": 0.46153846153846156,
+    "recall": 1.0,
+    "f1": 0.631578947368421
+   },
+   "pico_hora_punta": {
+    "verdaderos_positivos": 3,
+    "falsos_positivos": 0,
+    "falsos_negativos": 3,
+    "precision": 1.0,
+    "recall": 0.5,
+    "f1": 0.6666666666666666
+   },
+   "contador_plano": {
+    "verdaderos_positivos": 6,
+    "falsos_positivos": 5,
+    "falsos_negativos": 0,
+    "precision": 0.5454545454545454,
+    "recall": 1.0,
+    "f1": 0.7058823529411764
+   },
+   "lectura_imposible": {
+    "verdaderos_positivos": 3,
+    "falsos_positivos": 3,
+    "falsos_negativos": 3,
+    "precision": 0.5,
+    "recall": 0.5,
+    "f1": 0.5
+   }
+  },
+  "corridas": 6,
+  "fallidas": 0,
+  "sin_resultados": false,
+  "segundos_medios": 560.19,
+  "tokens_entrada_medios": 51958,
+  "tokens_salida_medios": 5068,
+  "items_invalidos": 0,
+  "informes_aprobados": null,
+  "cifras_respaldadas": null,
+  "aguas_arriba": 6,
+  "errores": [],
+  "muestras_invalidas": []
+ },
+ "agente_con_herramientas": {
+  "total": {
+   "verdaderos_positivos": 68,
+   "falsos_positivos": 0,
+   "falsos_negativos": 4,
+   "precision": 1.0,
+   "recall": 0.9444444444444444,
+   "f1": 0.9714285714285714
+  },
+  "por_tipo": {
+   "consumo_nocturno": {
+    "verdaderos_positivos": 17,
+    "falsos_positivos": 0,
+    "falsos_negativos": 1,
+    "precision": 1.0,
+    "recall": 0.9444444444444444,
+    "f1": 0.9714285714285714
+   },
+   "pico_hora_punta": {
+    "verdaderos_positivos": 17,
+    "falsos_positivos": 0,
+    "falsos_negativos": 1,
+    "precision": 1.0,
+    "recall": 0.9444444444444444,
+    "f1": 0.9714285714285714
+   },
+   "contador_plano": {
+    "verdaderos_positivos": 17,
+    "falsos_positivos": 0,
+    "falsos_negativos": 1,
+    "precision": 1.0,
+    "recall": 0.9444444444444444,
+    "f1": 0.9714285714285714
+   },
+   "lectura_imposible": {
+    "verdaderos_positivos": 17,
+    "falsos_positivos": 0,
+    "falsos_negativos": 1,
+    "precision": 1.0,
+    "recall": 0.9444444444444444,
+    "f1": 0.9714285714285714
+   }
+  },
+  "corridas": 18,
+  "fallidas": 0,
+  "sin_resultados": false,
+  "segundos_medios": 86.31,
+  "tokens_entrada_medios": 18123,
+  "tokens_salida_medios": 2016,
+  "items_invalidos": 2,
+  "informes_aprobados": 0.8888888888888888,
+  "cifras_respaldadas": 1.0,
+  "aguas_arriba": 34,
+  "errores": [],
+  "muestras_invalidas": [
+   {
+    "caso": "semilla1-S3",
+    "repeticion": 1,
+    "texto_final": "`json\n[\n  {\"tipo\": \"lectura_imposible\", \"punto\": \"S3 Alumbrado 1\", \"inicio\": \"2026-05-06 00:00\", \"fin\": \"2026-05-07 00:00\"},\n  {\"tipo\": \"consumo_nocturno\", \"punto\": \"S3 Chiller\", \"inicio\": \"2026-05-07 01:00\", \"fin\": \"2026-05-07 04:00\"},\n  {\"tipo\": \"exceso_reactiva\", \"punto\": \"S3 Chiller\", \"inicio\": \"2026-05-04 00:00\", \"fin\": \"2026-05-17 23:59\"},\n  {\"tipo\": \"contador_plano\", \"punto\": \"S3 Alumbrado 2\", \"inicio\": \"2026-05-08 10:00\", \"fin\": \"2026-05-08 12:59\"},\n  {\"tipo\": \"pico_hora_punta\", \"punto\": \"S3 Chiller\", \"inicio\": \"2026-05-08 19:00\", \"fin\": \"2026-05-08 19:30\"},\n  {\"tipo\": \"consumo_nocturno\", \"punto\": \"S3 General\", \"inicio\": \"2026-05-07 01:00\", \"fin\": \"2026-05-07 04:00\"},\n  {\"tipo\": \"pico_hora_punta\", \"punto\": \"S3 General\", \"inicio\": \"2026-05-08 19:00\", \"fin\": \"2026-05-08 19:30\"}\n]\n```"
+   },
+   {
+    "caso": "semilla2-S2",
+    "repeticion": 2,
+    "texto_final": "onsumió 234 kW de promedio (40 kWh de más) cuando lo normal es 154 kW.\n    *   **Ahorro:** 40 kWh de más en el horario más caro.\n    *   **Confianza:** Media (severidad media).\n\n5.  **Revisar el medidor de `S2 Alumbrado 2`**\n    *   **Qué hacer:** Verificar la comunicación del contador o su funcionamiento.\n    *   **Por qué:** El 07/05/2026 de 10:00 a 12:59, el contador no avanzó aunque había 51 kW de potencia (152 kWh no registrados). El contador se recuperó solo.\n    *   **Ahorro:** 152 kWh no registrados (impacto financiero no cuantificable sin tarifa).\n    *   **Confianza:** Media (severidad media).\n\n**Lo que no se pudo determinar:**\nNo se pudo determinar el impacto financiero exacto en soles porque no se tiene la tarifa del local. Para valorar el ahorro, se necesita la tarifa vigente."
+   }
+  ]
+ }
+}
