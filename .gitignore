@@ -25,3 +25,15 @@ datos_reales/
 # Resultados locales
 salidas/
 .verificacion.json
+
+# Salidas y volcados que pueden contener datos del local o credenciales: nunca al repositorio.
+trazas/
+*.jsonl
+*.csv
+*.pdf
+!docs/*.pdf
+*.xlsx
+*.parquet
+*.pem
+*.key
+*.log
