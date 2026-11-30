@@ -72,8 +72,11 @@ def test_la_clave_ignora_el_delimitador_aleatorio_de_los_datos_del_revisor():
     assert clave_del_pedido(otro_informe) != clave_del_pedido(pedido_del_revisor("372846de"))
 
 
-def test_la_clave_tolera_mensajes_con_contenido_nulo_o_sin_sistema():
-    assert clave_del_pedido([{"role": "user", "content": None}]) == clave_del_pedido([{"role": "user", "content": ""}])
+def test_un_contenido_que_no_es_texto_no_colisiona_con_uno_vacio():
+    partes = [{"type": "text", "text": "hola"}]
+    con_partes = clave_del_pedido([{"role": "user", "content": partes}])
+    assert con_partes != clave_del_pedido([{"role": "user", "content": ""}])
+    assert con_partes == clave_del_pedido([{"role": "user", "content": [{"type": "text", "text": "hola"}]}])
 
 
 # --- grabar y reproducir --------------------------------------------------------------------------------------
@@ -213,11 +216,22 @@ def test_el_retardo_simulado_se_aplica_en_cada_respuesta(tmp_path):
     esperas = []
     reproductor = ClienteReproductor(Casete.cargar(ruta), retardo_s=1.5, dormir=esperas.append)
     reproductor.completar(_pedido("p"))
-    assert esperas == [1.5]
+    reproductor.completar(_pedido("p"))
+    assert esperas == [1.5, 1.5]
 
 
-def test_un_retardo_negativo_se_rechaza(tmp_path):
+def test_sin_retardo_no_se_duerme(tmp_path):
     ruta = tmp_path / "demo.json"
     ClienteGrabador(ClienteGuionado([texto("uno")]), Casete.abrir(ruta)).completar(_pedido("p"))
-    with pytest.raises(ErrorModelo):
-        ClienteReproductor(Casete.cargar(ruta), retardo_s=-1)
+    esperas = []
+    ClienteReproductor(Casete.cargar(ruta), dormir=esperas.append).completar(_pedido("p"))
+    assert esperas == []
+
+
+@pytest.mark.parametrize("malo", [-1, float("nan"), float("inf"), 31])
+def test_un_retardo_que_no_es_razonable_se_rechaza(tmp_path, malo):
+    ruta = tmp_path / "demo.json"
+    ClienteGrabador(ClienteGuionado([texto("uno")]), Casete.abrir(ruta)).completar(_pedido("p"))
+    with pytest.raises(ErrorModelo) as error:
+        ClienteReproductor(Casete.cargar(ruta), retardo_s=malo)
+    assert "FIX" in str(error.value)

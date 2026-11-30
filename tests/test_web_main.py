@@ -129,8 +129,33 @@ def test_grabar_envuelve_al_modelo_y_al_revisor_en_la_misma_grabacion(tmp_path, 
     recibido = _capturar_aplicacion(monkeypatch)
     assert arranque.main(["--demo", "--grabar", str(tmp_path / "g.json")]) == 0
     assert isinstance(recibido["cliente"], ClienteGrabador) and isinstance(recibido["revisor"], ClienteGrabador)
+    assert recibido["cliente"]._casete is recibido["revisor"]._casete  # una sola grabación para los dos
 
 
 def test_el_retardo_de_la_demo_solo_tiene_sentido_al_repetir(tmp_path):
     with pytest.raises(SystemExit):
         arranque.main(["--demo", "--retardo-demo", "2"])
+
+
+def test_el_retardo_de_la_demo_llega_al_reproductor(tmp_path, monkeypatch):
+    recibido = _capturar_aplicacion(monkeypatch)
+    arranque.main(["--demo", "--repetir", str(_grabacion(tmp_path)), "--retardo-demo", "2"])
+    assert recibido["cliente"]._retardo_s == 2
+
+
+@pytest.mark.parametrize("malo", ["nan", "inf", "-1", "31", "mucho"])
+def test_un_retardo_que_no_es_razonable_se_rechaza_al_arrancar(tmp_path, capsys, malo):
+    with pytest.raises(SystemExit):
+        arranque.main(["--demo", "--repetir", str(_grabacion(tmp_path)), "--retardo-demo", malo])
+    assert "retardo-demo" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("origen", "esperada"), [("--demo", True), ("--csv", False)])
+def test_la_grabacion_queda_marcada_como_sintetica_solo_si_se_grabo_con_la_demo(
+    tmp_path, monkeypatch, origen, esperada
+):
+    monkeypatch.setenv("AGENTE_LLM_URL", "http://127.0.0.1:1/v1")
+    argumentos = [origen] if origen == "--demo" else [origen, "local.csv"]
+    args = arranque._argumentos([*argumentos, "--grabar", str(tmp_path / "g.json")])
+    cliente, _ = arranque._clientes(args)
+    assert cliente._casete.sinteticos is esperada
