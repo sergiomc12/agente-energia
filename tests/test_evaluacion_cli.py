@@ -67,3 +67,43 @@ def test_con_modelo_se_agregan_los_otros_dos_sistemas(monkeypatch, tmp_path):
     cli.main(["--sedes", "1", "--semillas", "1", "--repeticiones", "3", "--salida", str(tmp_path)])
     assert visto["sistemas"] == ["linea_base_estadistica", "llm_solo", "agente_con_herramientas"]
     assert visto["repeticiones"] == {"llm_solo": 3, "agente_con_herramientas": 3} and visto["casos"] == 1
+
+
+def _capturar_evaluacion(monkeypatch):
+    visto = {}
+
+    def falso_evaluar(sistemas, casos, repeticiones):
+        visto.update(sistemas=list(sistemas), repeticiones=repeticiones)
+        return {}
+
+    monkeypatch.setattr(cli, "evaluar", falso_evaluar)
+    monkeypatch.setattr(cli, "guardar_json", lambda r, ruta: ruta)
+    monkeypatch.setattr(cli, "tabla_markdown", lambda r: "")
+    monkeypatch.setenv("AGENTE_LLM_URL", "http://127.0.0.1:1/v1")
+    return visto
+
+
+def test_el_modelo_solo_puede_correr_menos_veces_que_el_agente(monkeypatch, tmp_path):
+    visto = _capturar_evaluacion(monkeypatch)
+    cli.main(
+        [
+            "--sedes",
+            "1",
+            "--semillas",
+            "1",
+            "--repeticiones",
+            "3",
+            "--repeticiones-modelo-solo",
+            "1",
+            "--salida",
+            str(tmp_path),
+        ]
+    )
+    assert visto["repeticiones"] == {"llm_solo": 1, "agente_con_herramientas": 3}
+    assert "llm_solo" in visto["sistemas"]
+
+
+def test_con_cero_repeticiones_el_modelo_solo_se_omite(monkeypatch, tmp_path):
+    visto = _capturar_evaluacion(monkeypatch)
+    cli.main(["--sedes", "1", "--semillas", "1", "--repeticiones-modelo-solo", "0", "--salida", str(tmp_path)])
+    assert visto["sistemas"] == ["linea_base_estadistica", "agente_con_herramientas"]

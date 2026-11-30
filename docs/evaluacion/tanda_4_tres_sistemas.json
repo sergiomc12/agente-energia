@@ -1,0 +1,181 @@
+{
+  "linea_base_estadistica": {
+    "total": {
+      "verdaderos_positivos": 24,
+      "falsos_positivos": 0,
+      "falsos_negativos": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "por_tipo": {
+      "consumo_nocturno": {
+        "verdaderos_positivos": 6,
+        "falsos_positivos": 0,
+        "falsos_negativos": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "pico_hora_punta": {
+        "verdaderos_positivos": 6,
+        "falsos_positivos": 0,
+        "falsos_negativos": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "contador_plano": {
+        "verdaderos_positivos": 6,
+        "falsos_positivos": 0,
+        "falsos_negativos": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "lectura_imposible": {
+        "verdaderos_positivos": 6,
+        "falsos_positivos": 0,
+        "falsos_negativos": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      }
+    },
+    "corridas": 6,
+    "fallidas": 0,
+    "sin_resultados": false,
+    "segundos_medios": 0.23,
+    "tokens_entrada_medios": 0,
+    "tokens_salida_medios": 0,
+    "items_invalidos": 0,
+    "informes_aprobados": null,
+    "cifras_respaldadas": null,
+    "aguas_arriba": 12,
+    "errores": [],
+    "muestras_invalidas": []
+  },
+  "llm_solo": {
+    "total": {
+      "verdaderos_positivos": 18,
+      "falsos_positivos": 15,
+      "falsos_negativos": 6,
+      "precision": 0.5454545454545454,
+      "recall": 0.75,
+      "f1": 0.631578947368421
+    },
+    "por_tipo": {
+      "consumo_nocturno": {
+        "verdaderos_positivos": 6,
+        "falsos_positivos": 7,
+        "falsos_negativos": 0,
+        "precision": 0.46153846153846156,
+        "recall": 1.0,
+        "f1": 0.631578947368421
+      },
+      "pico_hora_punta": {
+        "verdaderos_positivos": 3,
+        "falsos_positivos": 0,
+        "falsos_negativos": 3,
+        "precision": 1.0,
+        "recall": 0.5,
+        "f1": 0.6666666666666666
+      },
+      "contador_plano": {
+        "verdaderos_positivos": 6,
+        "falsos_positivos": 5,
+        "falsos_negativos": 0,
+        "precision": 0.5454545454545454,
+        "recall": 1.0,
+        "f1": 0.7058823529411764
+      },
+      "lectura_imposible": {
+        "verdaderos_positivos": 3,
+        "falsos_positivos": 3,
+        "falsos_negativos": 3,
+        "precision": 0.5,
+        "recall": 0.5,
+        "f1": 0.5
+      }
+    },
+    "corridas": 6,
+    "fallidas": 0,
+    "sin_resultados": false,
+    "segundos_medios": 560.19,
+    "tokens_entrada_medios": 51958,
+    "tokens_salida_medios": 5068,
+    "items_invalidos": 0,
+    "informes_aprobados": null,
+    "cifras_respaldadas": null,
+    "aguas_arriba": 6,
+    "errores": [],
+    "muestras_invalidas": []
+  },
+  "agente_con_herramientas": {
+    "total": {
+      "verdaderos_positivos": 16,
+      "falsos_positivos": 0,
+      "falsos_negativos": 8,
+      "precision": 1.0,
+      "recall": 0.6666666666666666,
+      "f1": 0.8
+    },
+    "por_tipo": {
+      "consumo_nocturno": {
+        "verdaderos_positivos": 4,
+        "falsos_positivos": 0,
+        "falsos_negativos": 2,
+        "precision": 1.0,
+        "recall": 0.6666666666666666,
+        "f1": 0.8
+      },
+      "pico_hora_punta": {
+        "verdaderos_positivos": 4,
+        "falsos_positivos": 0,
+        "falsos_negativos": 2,
+        "precision": 1.0,
+        "recall": 0.6666666666666666,
+        "f1": 0.8
+      },
+      "contador_plano": {
+        "verdaderos_positivos": 4,
+        "falsos_positivos": 0,
+        "falsos_negativos": 2,
+        "precision": 1.0,
+        "recall": 0.6666666666666666,
+        "f1": 0.8
+      },
+      "lectura_imposible": {
+        "verdaderos_positivos": 4,
+        "falsos_positivos": 0,
+        "falsos_negativos": 2,
+        "precision": 1.0,
+        "recall": 0.6666666666666666,
+        "f1": 0.8
+      }
+    },
+    "corridas": 6,
+    "fallidas": 0,
+    "sin_resultados": false,
+    "segundos_medios": 74.02,
+    "tokens_entrada_medios": 18697,
+    "tokens_salida_medios": 1641,
+    "items_invalidos": 2,
+    "informes_aprobados": 1.0,
+    "cifras_respaldadas": 1.0,
+    "aguas_arriba": 8,
+    "errores": [],
+    "muestras_invalidas": [
+      {
+        "caso": "semilla1-S1",
+        "repeticion": 1,
+        "texto_final": "del horario normal y apagarlo o programarlo.** El 05/05/2026, de 01:00 a 04:00 (3,0 h) usó en promedio 156 kW cuando lo normal en ese horario es 46 kW (hasta 111 kW de más), unos 330 kWh de más. *No se puede valorar en soles porque no hay tarifa configurada para este local.*\n\n7. **Reducir o diferir la carga de «S1 General» en hora punta:** la energía y la demanda cuestan más. El 06/05/2026, de 19:00 a 19:30 (0,5 h) usó en promedio 234 kW cuando lo normal en ese horario es 154 kW (hasta 80 kW de más), unos 40 kWh de más. *No se puede valorar en soles porque no hay tarifa configurada para este local.*\n\nNo se pudo determinar el ahorro en soles porque no hay tarifa configurada para este local. Para valorar las acciones, se necesita la tarifa del recibo (precios de energía, demanda y reactiva)."
+      },
+      {
+        "caso": "semilla2-S2",
+        "repeticion": 1,
+        "texto_final": "orario normal**  \n   - **Por qué:** El 06/05/2026 de 01:00 a 04:00 consumió 156 kW de promedio (329 kWh de más) cuando lo normal es 46 kW.  \n   - **Ahorro:** No se puede valorar en soles porque no hay tarifa configurada.\n\n7. **Reducir o diferir la carga de «S2 General» en hora punta**  \n   - **Por qué:** El 07/05/2026 de 19:00 a 19:30 consumió 234 kW de promedio (40 kWh de más) cuando lo normal es 154 kW.  \n   - **Ahorro:** No se puede valorar en soles porque no hay tarifa configurada.\n\n**Lo que no se pudo determinar:**  \nNo hay tarifa configurada para valorar en soles. Para resolverlo, se necesita el recibo de luz con los precios de energía, demanda y reactiva. Además, algunos días (sábados y domingos feriados) no se evaluaron por falta de base (se necesitan al menos 7 días de cada tipo)."
+      }
+    ]
+  }
+}

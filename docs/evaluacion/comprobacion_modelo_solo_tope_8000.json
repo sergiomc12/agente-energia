@@ -1,0 +1,58 @@
+{
+  "llm_solo": {
+    "total": {
+      "verdaderos_positivos": 6,
+      "falsos_positivos": 3,
+      "falsos_negativos": 2,
+      "precision": 0.6666666666666666,
+      "recall": 0.75,
+      "f1": 0.7058823529411765
+    },
+    "por_tipo": {
+      "consumo_nocturno": {
+        "verdaderos_positivos": 2,
+        "falsos_positivos": 2,
+        "falsos_negativos": 0,
+        "precision": 0.5,
+        "recall": 1.0,
+        "f1": 0.6666666666666666
+      },
+      "pico_hora_punta": {
+        "verdaderos_positivos": 1,
+        "falsos_positivos": 0,
+        "falsos_negativos": 1,
+        "precision": 1.0,
+        "recall": 0.5,
+        "f1": 0.6666666666666666
+      },
+      "contador_plano": {
+        "verdaderos_positivos": 2,
+        "falsos_positivos": 1,
+        "falsos_negativos": 0,
+        "precision": 0.6666666666666666,
+        "recall": 1.0,
+        "f1": 0.8
+      },
+      "lectura_imposible": {
+        "verdaderos_positivos": 1,
+        "falsos_positivos": 0,
+        "falsos_negativos": 1,
+        "precision": 1.0,
+        "recall": 0.5,
+        "f1": 0.6666666666666666
+      }
+    },
+    "corridas": 2,
+    "fallidas": 0,
+    "sin_resultados": false,
+    "segundos_medios": 596.98,
+    "tokens_entrada_medios": 51960,
+    "tokens_salida_medios": 7019,
+    "items_invalidos": 0,
+    "informes_aprobados": null,
+    "cifras_respaldadas": null,
+    "aguas_arriba": 2,
+    "errores": [],
+    "muestras_invalidas": []
+  }
+}
