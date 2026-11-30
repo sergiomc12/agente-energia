@@ -8,6 +8,7 @@ aunque el revisor lo apruebe.
 """
 
 import json
+import re
 import secrets
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -125,6 +126,22 @@ def _pedido(informe: str, traza: Sequence, pregunta: str, verificacion: Resultad
             _resultado_del_verificador(verificacion),
         ]
     )
+
+
+# Lo que el pedido lleva calculado en vivo: la salida de cada herramienta y lo que el verificador concluyó de ella.
+_EVIDENCIA_VIVA = re.compile(
+    r"EVIDENCIA \(herramientas llamadas; puede ir recortada\):\n.*?\n\n(?=INFORME A REVISAR:)", re.DOTALL
+)
+_VERIFICADOR_VIVO = re.compile(r"\n\nRESULTADO DEL VERIFICADOR .*\Z", re.DOTALL)
+
+
+def sin_evidencia_viva(pedido: str) -> str:
+    """El pedido sin lo que se calculó en vivo (evidencia y resultado del verificador): quedan la pregunta y el informe.
+
+    Sirve para reconocer el mismo pedido aunque una herramienta haya cambiado un decimal o un campo. Un texto que no
+    tiene ese formato (el pedido del escritor, por ejemplo) se devuelve igual.
+    """
+    return _VERIFICADOR_VIVO.sub("", _EVIDENCIA_VIVA.sub("EVIDENCIA OMITIDA\n\n", pedido))
 
 
 def _resultado_del_verificador(v: ResultadoVerificacion) -> str:

@@ -9,6 +9,7 @@ import time
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
+from agente_energia.agente.casete import ClienteReproductor
 from agente_energia.agente.catalogo import crear_registro, resumen_del_local
 from agente_energia.agente.cliente import ClienteLLM
 from agente_energia.agente.contexto import ContextoLocal
@@ -18,7 +19,9 @@ from agente_energia.errores import ErrorDatos
 from agente_energia.herramientas.ahorro import Tarifa
 from agente_energia.herramientas.energia import CalendarioPunta
 from agente_energia.web.servidor import HOST_POR_DEFECTO, PUERTO_POR_DEFECTO, crear_servidor
-from agente_energia.web.trabajos import GestorDeTrabajos
+from agente_energia.web.trabajos import MAX_SIMULTANEOS, GestorDeTrabajos
+
+MAX_SIMULTANEOS_PUBLICO = 4  # la reproducción cuesta ~1 s de CPU por análisis: unos pocos a la vez caben de sobra
 
 PREGUNTAS_SUGERIDAS = (
     "¿Dónde puedo ahorrar más energía en este local?",
@@ -172,7 +175,18 @@ def construir_aplicacion(
     carpeta_trazas: Path | str | None = None,
     dominio_publico: str | None = None,
 ) -> ThreadingHTTPServer:
-    """Servidor listo para `serve_forever`: cada pregunta corre el agente con las herramientas del contexto."""
+    """Servidor listo para `serve_forever`: cada pregunta corre el agente con las herramientas del contexto.
+
+    Un `dominio_publico` solo se admite con una grabación reproducida (sin datos que salgan a ningún modelo). Como esas
+    respuestas no cuestan GPU, varios visitantes pueden preguntar a la vez sin que uno ocupe el único cupo.
+    """
+    if dominio_publico is not None and not isinstance(cliente, ClienteReproductor):
+        raise ErrorDatos(
+            "ERROR: un dominio público solo se admite con una grabación reproducida.\n"
+            "WHY: con un modelo real un visitante cualquiera gastaría GPU y vería datos del local.\n"
+            "FIX: arrancar con --demo --repetir RUTA, o quitar --dominio-publico."
+        )
+    max_simultaneos = MAX_SIMULTANEOS_PUBLICO if dominio_publico is not None else MAX_SIMULTANEOS
     registro = crear_registro(contexto)
     resumen = resumen_del_local(contexto)
 
@@ -189,7 +203,7 @@ def construir_aplicacion(
         "preguntas_sugeridas": list(PREGUNTAS_SUGERIDAS),
     }
     return crear_servidor(
-        GestorDeTrabajos(ejecutar),
+        GestorDeTrabajos(ejecutar, max_simultaneos=max_simultaneos),
         lambda: resumen,
         estado,
         host=host,

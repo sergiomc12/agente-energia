@@ -37,3 +37,7 @@ trazas/
 *.pem
 *.key
 *.log
+
+# Grabaciones hechas con datos reales (--grabar sin --demo): privadas. La de la demo publica vive en demo/.
+grabaciones/
+*.casete.json

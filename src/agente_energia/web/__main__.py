@@ -7,16 +7,18 @@ el arranque lo avisa.
 """
 
 import argparse
+import math
 import sys
+from pathlib import Path
 
-from agente_energia.agente.casete import Casete, ClienteGrabador, ClienteReproductor
+from agente_energia.agente.casete import MAX_RETARDO_S, Casete, ClienteGrabador, ClienteReproductor
 from agente_energia.agente.cliente import ClienteLLM, ClienteOpenAI
 from agente_energia.agente.contexto import ContextoLocal
 from agente_energia.errores import ErrorDatos
 from agente_energia.herramientas.ahorro import Tarifa
 from agente_energia.sintetico.generador import ConfigSintetica, generar
 from agente_energia.web.aplicacion import cargar_configuracion, construir_aplicacion
-from agente_energia.web.servidor import PUERTO_POR_DEFECTO
+from agente_energia.web.servidor import PUERTO_POR_DEFECTO, validar_dominio_publico
 
 DIAS_DEMO = 100
 JERARQUIA_DEMO = {"S1 General": ("S1 Chiller", "S1 Alumbrado 1", "S1 Alumbrado 2")}
@@ -48,27 +50,54 @@ def _argumentos(argv: list[str]) -> argparse.Namespace:
         help="sin modelo: reproduce una grabación; las herramientas y el verificador de cifras corren de verdad",
     )
     parser.add_argument(
-        "--retardo-demo", type=float, default=0.0, help="con --repetir, segundos de espera por respuesta (ritmo real)"
+        "--retardo-demo",
+        type=_segundos,
+        default=0.0,
+        help=f"con --repetir, segundos de espera por respuesta (0 a {MAX_RETARDO_S:g}) para imitar el ritmo real",
     )
     parser.add_argument(
         "--dominio-publico",
         metavar="DOMINIO",
-        help="con --repetir, detrás de un proxy con HTTPS: único nombre extra aceptado en Host y Origin",
+        help="con --demo --repetir, detrás de un proxy con HTTPS: único nombre extra aceptado en Host y Origin",
     )
     args = parser.parse_args(argv)
     if args.retardo_demo and not args.repetir:
         parser.error("--retardo-demo solo tiene sentido con --repetir")
-    if args.dominio_publico and not args.repetir:
-        parser.error("--dominio-publico exige --repetir: solo se expone la demostración grabada, nunca datos reales")
+    if args.dominio_publico:
+        _exigir_solo_demostracion(parser, args)
     return args
+
+
+def _segundos(texto: str) -> float:
+    valor = float(texto)
+    if not math.isfinite(valor) or not 0 <= valor <= MAX_RETARDO_S:
+        raise argparse.ArgumentTypeError(f"debe ser un número de segundos entre 0 y {MAX_RETARDO_S:g}, no {texto!r}")
+    return valor
+
+
+def _exigir_solo_demostracion(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """Lo que se publica en internet es la demostración grabada con datos sintéticos, nunca el análisis de un local."""
+    if not (args.demo and args.repetir):
+        parser.error(
+            "--dominio-publico exige --demo y --repetir: solo se expone la demostración grabada, nunca datos reales"
+        )
+    if args.trazas or args.config:
+        parser.error("--dominio-publico no admite --trazas ni --config")
+    try:
+        args.dominio_publico = validar_dominio_publico(args.dominio_publico)
+    except ErrorDatos as error:
+        parser.error(str(error).splitlines()[0])
+
+
+def contexto_demo(nombre: str | None = None) -> ContextoLocal:
+    """El local sintético de la demostración: mismos datos en cualquier máquina (semilla fija)."""
+    crudo, _, _ = generar(ConfigSintetica(sedes=1, dias=DIAS_DEMO, semilla=11))
+    return ContextoLocal.desde_crudo(crudo, nombre=nombre or NOMBRE_DEMO, jerarquia=JERARQUIA_DEMO, tarifa=TARIFA_DEMO)
 
 
 def _contexto(args: argparse.Namespace) -> ContextoLocal:
     if args.demo:
-        crudo, _, _ = generar(ConfigSintetica(sedes=1, dias=DIAS_DEMO, semilla=11))
-        return ContextoLocal.desde_crudo(
-            crudo, nombre=args.nombre or NOMBRE_DEMO, jerarquia=JERARQUIA_DEMO, tarifa=TARIFA_DEMO
-        )
+        return contexto_demo(args.nombre)
     opciones = cargar_configuracion(args.config) if args.config else {}
     lectura = opciones.pop("lectura", None)
     if args.nombre:
@@ -87,7 +116,14 @@ def _avisar_si_no_es_local(*clientes: ClienteOpenAI | None) -> None:
 def _clientes(args: argparse.Namespace) -> tuple[ClienteLLM, ClienteLLM | None]:
     """El modelo y el revisor: el real, el real grabando sus respuestas, o una grabación sin modelo."""
     if args.repetir:
-        reproductor = ClienteReproductor(Casete.cargar(args.repetir), retardo_s=args.retardo_demo)
+        grabacion = Casete.cargar(args.repetir)
+        if args.dominio_publico and not grabacion.sinteticos:
+            raise ErrorDatos(
+                f"ERROR: la grabación {Path(args.repetir).name!r} no está marcada como hecha con datos sintéticos.\n"
+                "WHY: una demostración pública solo puede reproducir lo que se grabó con los datos de demostración.\n"
+                "FIX: volver a grabarla con --demo --grabar RUTA."
+            )
+        reproductor = ClienteReproductor(grabacion, retardo_s=args.retardo_demo)
         return reproductor, None if args.sin_revisor else reproductor
     cliente = ClienteOpenAI.desde_entorno(timeout_s=TIMEOUT_DEL_MODELO_S)
     revisor = (
@@ -96,7 +132,7 @@ def _clientes(args: argparse.Namespace) -> tuple[ClienteLLM, ClienteLLM | None]:
         else ClienteOpenAI.desde_entorno(prefijo="AGENTE_REVISOR", timeout_s=TIMEOUT_DEL_MODELO_S)
     )
     if args.grabar:
-        grabacion = Casete.abrir(args.grabar)
+        grabacion = Casete.abrir(args.grabar, sinteticos=args.demo)
         return ClienteGrabador(cliente, grabacion), None if revisor is None else ClienteGrabador(revisor, grabacion)
     return cliente, revisor
 
