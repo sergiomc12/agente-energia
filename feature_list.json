@@ -36,7 +36,7 @@
     },
     {
       "id": "F05",
-      "titulo": "Datos sintéticos multi-sede con verdad conocida y los mismos defectos que el CSV real",
+      "titulo": "Datos sintéticos multi-sede con verdad conocida y los mismos defectos que un CSV real",
       "prueba": [
         "tests/test_sintetico.py",
         "tests/test_sintetico_verdad.py"
@@ -126,7 +126,10 @@
     {
       "id": "F12",
       "titulo": "Arnés de evaluación: LLM solo frente a agente con herramientas frente a línea base estadística",
-      "prueba": null
+      "prueba": [
+        "tests/test_evaluacion_arnes.py",
+        "tests/test_evaluacion_cli.py"
+      ]
     },
     {
       "id": "F14",

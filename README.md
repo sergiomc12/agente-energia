@@ -2,22 +2,47 @@
 
 Agente de IA que analiza el consumo eléctrico de locales comerciales y explica, a gerentes sin formación técnica, dónde se está perdiendo dinero y qué hacer al respecto. Proyecto del hackathon **HACK[CIS] UNI 2026**, track *IA & Energía*. Licencia MIT.
 
-## Idea central
+## La idea
 
-Un modelo de lenguaje **nunca calcula cifras**: llama a herramientas deterministas y probadas (energía, demanda, hora punta, reactiva, calidad de datos, lectura de recibos y del unifilar), y cada número que muestra se puede rastrear hasta su evidencia. Si los datos no alcanzan, el agente lo dice en lugar de adivinar.
+Un modelo de lenguaje **nunca calcula cifras**. Llama a herramientas deterministas y probadas (energía y demanda, hora punta, calidad de los datos, anomalías, energía reactiva, ahorro en soles, conciliación con la factura, lectura de recibos) y redacta con lo que ellas devuelven. Dos controles en código, que no dependen del prompt, vigilan lo que escribe:
+
+1. **Verificador de cifras.** Cada cifra con unidad del informe debe rastrearse hasta un campo de una herramienta, con la misma unidad y el mismo valor al redondearlo como se escribió. Si el informe dice «al año» junto a una cifra, la fuente tiene que ser anual: un monto del periodo no pasa por anual. Todo hallazgo grave debe aparecer nombrado. Lo que no se puede respaldar se marca en rojo y el informe queda «con reparos» en lugar de aprobarse.
+2. **Revisor independiente.** Otro prompt, con contexto limpio, puntúa el informe contra la evidencia. Su aprobación nunca pasa por encima del verificador.
+
+En la interfaz, cada cifra del informe se subraya y enlaza con el paso de la herramienta que la respalda (panel de **Evidencia**).
+
+> **Qué no garantiza.** Que una cifra exista en la evidencia no prueba que la frase diga algo correcto: el modelo puede atar una cifra real a la magnitud equivocada. Se vigilan el año, el mes y el evento; no todas las confusiones. Por eso las frases de ahorro las escribe el código y el modelo solo las copia.
 
 ## Estado
 
-El proyecto está en construcción. `feature_list.json` declara cada funcionalidad y `scripts/verificar.py` dice cuáles tienen una prueba que pasa. Hoy están las herramientas de datos (carga, energía y demanda, calidad) y el generador de datos sintéticos. El agente y la interfaz están pendientes.
+`feature_list.json` declara cada funcionalidad y `scripts/verificar.py` dice cuáles tienen una prueba que pasa. Hoy hay **13 de 16 verificadas**: carga y limpieza, energía y hora punta, calidad, conciliación con la factura, inferencia de unidades y cadencia, esquemas de CSV de otros locales, anomalías, reactiva y ahorro, lectura de recibos, el agente con verificador y revisor, y la interfaz. Pendientes: lectura del unifilar (F09, F15) y el arnés de evaluación (F12, en curso). Cobertura de pruebas: 99 %.
 
 ## Uso
 
 ```powershell
-python -m pip install -e ".[dev]"
-python scripts/verificar.py --calidad     # estado de las funcionalidades + estilo + cobertura >= 80 %
-python -m pytest                          # solo las pruebas
+python -m pip install -e ".[dev,recibos]"      # Python 3.11; pandas se fija por debajo de la 3 (ver AGENTS.md, «Entorno»)
+python scripts/verificar.py --calidad          # estado de las funcionalidades + estilo + cobertura
+python -m agente_energia.web --demo            # interfaz con datos sintéticos y una tarifa de ejemplo
+python -m agente_energia.evaluacion            # línea base, LLM solo y agente contra anomalías de verdad conocida
 ```
 
-Los datos reales del cliente **no viajan en el repositorio**. Se leen desde una carpeta local indicada en la variable de entorno `AGENTE_DATOS_DIR`. Para probar sin ellos hay un generador sintético (`agente_energia.sintetico.generador`) con la misma forma y los mismos defectos que el CSV real.
+La interfaz abre en `http://127.0.0.1:8765`. Hace falta un servidor de modelo compatible con la API de OpenAI (con herramientas): por ejemplo `transformers serve Qwen/Qwen3.5-9B --port 8100 --reasoning off`, y luego
 
-Ver [AGENTS.md](AGENTS.md) para las convenciones del proyecto.
+```powershell
+$env:AGENTE_LLM_URL = "http://127.0.0.1:8100/v1"
+$env:AGENTE_LLM_MODELO = "Qwen/Qwen3.5-9B"
+# opcional: otro modelo para el revisor (más independiente)
+$env:AGENTE_REVISOR_MODELO = "otro-modelo"
+```
+
+Con tus propios datos: `python -m agente_energia.web --csv local.csv --config local.json`. El JSON de configuración admite `jerarquia` (medidor padre → hijos), `tarifa`, `facturas_kwh` con `puntos_de_entrada`, `capacidad_kvar` del banco, `punto_facturacion`, `horario_cerrado`, `feriados` y `lectura` (separador, decimal, `dayfirst`, mapeo de columnas).
+
+## Privacidad
+
+Los datos del local no salen de la máquina salvo hacia el servidor de modelo que se configure: si no es local, el arranque lo avisa. Los datos de terceros no viajan en el repositorio (el `.gitignore` los bloquea). Las ejecuciones guardan trazas solo si se pide una carpeta con `--trazas`; contienen lo que devolvieron las herramientas, así que deben quedar fuera del repo.
+
+## Cómo se prueba
+
+Pruebas primero, cobertura de al menos 80 % (hoy 99 %). Los errores llevan siempre `ERROR` (qué pasó), `WHY` (por qué importa) y `FIX` (qué hacer). Hubo dos revisiones independientes (calidad y seguridad) de la interfaz y el agente; sus hallazgos verificados se corrigieron con prueba. Los defectos que encontró la propia ejecución con el modelo real (una cifra anual que era del periodo, una acción que el modelo no veía por un recorte) quedaron cubiertos por pruebas.
+
+Ver [AGENTS.md](AGENTS.md) para las convenciones, la estructura y lo que el agente garantiza y no garantiza.
