@@ -15,6 +15,8 @@ En la interfaz, cada cifra del informe se subraya y enlaza con el paso de la her
 
 **Pruébalo ahora, sin instalar nada ni tener GPU:** <https://energia.racinghorse.net> (demostración con datos sintéticos; reproduce respuestas grabadas del modelo mientras las herramientas y el verificador corren en vivo; ver [docs/DESPLIEGUE.md](docs/DESPLIEGUE.md)).
 
+**Entrega del hackathon:** [video demo de 54 s](docs/Video_HACKCIS_2026.mp4) (con [subtítulos](docs/Video_HACKCIS_2026.srt) y [guion](docs/guion_del_video.md)) y [láminas en PDF](docs/Laminas_HACKCIS_2026.pdf). Todo con datos sintéticos.
+
 ## Cómo sabemos que funciona
 
 Locales sintéticos con anomalías inyectadas de verdad conocida que ningún sistema ve, tres sistemas puntuados con el mismo emparejador:
