@@ -1,6 +1,6 @@
 """Carga del CSV de consumo y limpieza de sus defectos conocidos.
 
-Defectos observados en los datos del cliente y cómo se tratan:
+Defectos observados en datos de un local real y cómo se tratan:
 - Potencia con escala distinta según el aparato -> las unidades se INFIEREN de los datos con física
   (datos/unidades.py); las unidades declaradas en el encabezado (datos/unidades_declaradas.py) y la regla por nombre
   de aparato (esquema.REGLAS) solo son respaldos, por ese orden.

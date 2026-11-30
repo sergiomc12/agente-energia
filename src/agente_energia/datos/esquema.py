@@ -1,6 +1,6 @@
 """Contrato del CSV de consumo: encabezados canónicos, unidades por familia de aparato y resolución de columnas.
 
-Las reglas de unidad se INFIEREN de los datos del cliente (proporciones entre potencia, tensión y
+Las reglas de unidad se INFIEREN de datos de un local real (proporciones entre potencia, tensión y
 corriente, y cruce con la potencia instalada del unifilar). Falta que el cliente las confirme:
 por eso viven aquí, en un único lugar fácil de cambiar.
 
