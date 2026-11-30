@@ -50,9 +50,16 @@ def _argumentos(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--retardo-demo", type=float, default=0.0, help="con --repetir, segundos de espera por respuesta (ritmo real)"
     )
+    parser.add_argument(
+        "--dominio-publico",
+        metavar="DOMINIO",
+        help="con --repetir, detrás de un proxy con HTTPS: único nombre extra aceptado en Host y Origin",
+    )
     args = parser.parse_args(argv)
     if args.retardo_demo and not args.repetir:
         parser.error("--retardo-demo solo tiene sentido con --repetir")
+    if args.dominio_publico and not args.repetir:
+        parser.error("--dominio-publico exige --repetir: solo se expone la demostración grabada, nunca datos reales")
     return args
 
 
@@ -106,6 +113,7 @@ def main(argv: list[str] | None = None) -> int:
             nombre_modelo=f"{cliente.modelo} (respuestas grabadas)" if args.repetir else cliente.modelo,
             puerto=args.puerto,
             carpeta_trazas=args.trazas,
+            dominio_publico=args.dominio_publico,
         )
     except (ErrorDatos, FileNotFoundError, OSError) as error:
         print(error, file=sys.stderr)

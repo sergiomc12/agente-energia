@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from agente_energia.errores import ErrorDatos
 from agente_energia.web.trabajos import ErrorOcupado, GestorDeTrabajos
 
 HOST_POR_DEFECTO = "127.0.0.1"
@@ -28,6 +29,8 @@ TIEMPO_DE_ESPERA_S = 15.0
 TIEMPO_DE_VACIADO_S = 0.15  # lo que se espera a que llegue la petición de un cliente al que se le dice 503
 MAX_CONEXIONES = 32
 HOSTS_LOCALES = {"127.0.0.1", "localhost", "[::1]"}
+# Un nombre de dominio con al menos un punto (no «localhost» ni una etiqueta suelta), solo letras, dígitos y guiones.
+DOMINIO_VALIDO = re.compile(r"(?=.{4,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+")
 ESTATICOS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/estilos.css": ("estilos.css", "text/css; charset=utf-8"),
@@ -60,6 +63,20 @@ RESPUESTA_503 = (
     + f"Content-Length: {len(_CUERPO_503)}\r\nConnection: close\r\n\r\n".encode("ascii")
     + _CUERPO_503
 )
+
+
+def validar_dominio_publico(dominio: str | None) -> str | None:
+    """El dominio permitido en minúsculas, o None si no se pidió. Un valor mal escrito no se corrige: se rechaza."""
+    if dominio is None:
+        return None
+    normal = dominio.strip().lower()
+    if not DOMINIO_VALIDO.fullmatch(normal):
+        raise ErrorDatos(
+            f"ERROR: el dominio público {dominio[:60]!r} no es un nombre de dominio.\n"
+            "WHY: ese nombre es el único, además de los locales, que el servidor acepta en Host y Origin.\n"
+            "FIX: dar solo el nombre, sin esquema, puerto ni ruta (por ejemplo energia.ejemplo.net)."
+        )
+    return normal
 
 
 def _host_y_puerto(autoridad: str) -> tuple[str, str]:
@@ -119,19 +136,26 @@ class _Manejador(BaseHTTPRequestHandler):
 
     def _host_valido(self) -> bool:
         nombre, puerto = _host_y_puerto(self.headers.get("Host") or "")
-        return nombre in HOSTS_LOCALES and puerto in ("", str(self.server.server_address[1]))
+        if nombre in HOSTS_LOCALES:
+            return puerto in ("", str(self.server.server_address[1]))
+        # el dominio público llega por el proxy inverso, que habla en el puerto estándar: sin puerto explícito
+        return self.server.dominio_publico is not None and nombre == self.server.dominio_publico and puerto == ""
 
     def _origen_valido(self) -> bool:
         origen = self.headers.get("Origin")
         if origen is None:
             return self.headers.get("Sec-Fetch-Site", "same-origin") != "cross-site"
         partes = urlsplit(origen)
+        if "@" in partes.netloc:
+            return False
         nombre, puerto = _host_y_puerto(f"[{partes.hostname}]" if ":" in (partes.hostname or "") else partes.netloc)
+        if partes.scheme == "http" and nombre in HOSTS_LOCALES:
+            return puerto in ("", str(self.server.server_address[1]))
         return (
-            partes.scheme == "http"
-            and nombre in HOSTS_LOCALES
-            and puerto in ("", str(self.server.server_address[1]))
-            and "@" not in partes.netloc
+            partes.scheme == "https"
+            and self.server.dominio_publico is not None
+            and nombre == self.server.dominio_publico
+            and puerto == ""
         )
 
     def _rechazar_si_no_es_local(self) -> bool:
@@ -307,12 +331,18 @@ def crear_servidor(
     puerto: int = PUERTO_POR_DEFECTO,
     tiempo_de_espera_s: float = TIEMPO_DE_ESPERA_S,
     max_conexiones: int = MAX_CONEXIONES,
+    dominio_publico: str | None = None,
 ) -> ThreadingHTTPServer:
-    """Crea el servidor sin arrancarlo (`serve_forever` lo arranca). Con `puerto=0` el sistema elige uno libre."""
+    """Crea el servidor sin arrancarlo (`serve_forever` lo arranca). Con `puerto=0` el sistema elige uno libre.
+
+    `dominio_publico` permite UN nombre más, por https y sin puerto, para una demostración detrás de un proxy inverso.
+    """
+    dominio_publico = validar_dominio_publico(dominio_publico)
     manejador = type("ManejadorLocal", (_Manejador,), {"timeout": tiempo_de_espera_s})
     servidor = _Servidor((host, puerto), manejador, max_conexiones)
     servidor.gestor = gestor
     servidor.info_local = info_local
     servidor.estado = estado
+    servidor.dominio_publico = dominio_publico
     servidor.carpeta_estatica = Path(carpeta_estatica) if carpeta_estatica else Path(__file__).parent / "estatico"
     return servidor
