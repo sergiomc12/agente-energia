@@ -170,6 +170,7 @@ def construir_aplicacion(
     puerto: int = PUERTO_POR_DEFECTO,
     max_correcciones: int = 1,
     carpeta_trazas: Path | str | None = None,
+    dominio_publico: str | None = None,
 ) -> ThreadingHTTPServer:
     """Servidor listo para `serve_forever`: cada pregunta corre el agente con las herramientas del contexto."""
     registro = crear_registro(contexto)
@@ -187,4 +188,11 @@ def construir_aplicacion(
         "revisor": revisor is not None,
         "preguntas_sugeridas": list(PREGUNTAS_SUGERIDAS),
     }
-    return crear_servidor(GestorDeTrabajos(ejecutar), lambda: resumen, estado, host=host, puerto=puerto)
+    return crear_servidor(
+        GestorDeTrabajos(ejecutar),
+        lambda: resumen,
+        estado,
+        host=host,
+        puerto=puerto,
+        dominio_publico=dominio_publico,
+    )
