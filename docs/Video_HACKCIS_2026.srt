@@ -1,0 +1,51 @@
+1
+00:00:00,400 --> 00:00:03,428
+Un medidor guarda 1.440 lecturas al día.
+
+2
+00:00:03,428 --> 00:00:06,077
+¿Y dónde se va el dinero de la luz?
+
+3
+00:00:07,077 --> 00:00:11,814
+Un asistente que redacta bonito y se inventa la cifra, es peor que ninguno.
+
+4
+00:00:12,814 --> 00:00:14,380
+Nuestro agente no calcula.
+
+5
+00:00:14,380 --> 00:00:18,655
+Llama a herramientas deterministas y redacta solo con lo que devuelven.
+
+6
+00:00:18,655 --> 00:00:21,847
+Cada cifra se enlaza con la medición que la respalda.
+
+7
+00:00:23,114 --> 00:00:28,160
+Un verificador en código y un revisor independiente vigilan cada cifra.
+
+8
+00:00:28,160 --> 00:00:31,856
+Si algo no tiene respaldo, el informe no se aprueba.
+
+9
+00:00:33,414 --> 00:00:39,613
+Probado con anomalías de verdad conocida: el modelo solo inventó 15 hallazgos falsos.
+
+10
+00:00:39,613 --> 00:00:43,770
+El agente, ninguno, y todas sus cifras tuvieron respaldo.
+
+11
+00:00:44,770 --> 00:00:48,676
+Corre en una sola GPU local, sin sacar tus datos.
+
+12
+00:00:48,676 --> 00:00:50,988
+Código abierto, licencia MIT.
+
+13
+00:00:50,988 --> 00:00:53,141
+Pruébalo ahora, sin modelo.

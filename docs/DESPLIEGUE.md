@@ -113,6 +113,17 @@ server {
         proxy_read_timeout 60s;
     }
 
+    location /archivos/ {              # el video y las láminas de la entrega: estáticos que sirve nginx
+        alias /var/www/energia/;
+        autoindex off;
+        limit_req zone=energia_web burst=30 nodelay;
+        add_header Strict-Transport-Security "max-age=31536000" always;   # los add_header se repiten:
+        add_header X-Content-Type-Options "nosniff" always;               # un bloque que declara los suyos
+        add_header X-Frame-Options "DENY" always;                         # descarta los del servidor
+        add_header Referrer-Policy "no-referrer" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+    }
+
     location / {
         limit_req zone=energia_web burst=30 nodelay;
         proxy_pass http://127.0.0.1:8095;
