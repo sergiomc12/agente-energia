@@ -29,8 +29,12 @@ TIEMPO_DE_ESPERA_S = 15.0
 TIEMPO_DE_VACIADO_S = 0.15  # lo que se espera a que llegue la petición de un cliente al que se le dice 503
 MAX_CONEXIONES = 32
 HOSTS_LOCALES = {"127.0.0.1", "localhost", "[::1]"}
-# Un nombre de dominio con al menos un punto (no «localhost» ni una etiqueta suelta), solo letras, dígitos y guiones.
-DOMINIO_VALIDO = re.compile(r"(?=.{4,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+")
+NOMBRES_LOCALES = {"127.0.0.1", "localhost", "::1"}  # como los devuelve urlsplit (sin corchetes)
+# Un nombre de dominio con al menos un punto (no «localhost» ni una etiqueta suelta) que no es una IP: solo letras,
+# dígitos y guiones.
+DOMINIO_VALIDO = re.compile(
+    r"(?=.{4,253}$)(?!\d+(\.\d+)*$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+"
+)
 ESTATICOS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/estilos.css": ("estilos.css", "text/css; charset=utf-8"),
@@ -91,7 +95,6 @@ class _Manejador(BaseHTTPRequestHandler):
     server_version = "AgenteEnergia"
     sys_version = ""
     timeout = TIEMPO_DE_ESPERA_S  # una conexión que no termina su petición se corta: no ocupa un hilo para siempre
-    _solo_cabeceras = False  # HEAD: las mismas cabeceras que GET, sin cuerpo
 
     def log_message(self, formato, *args):  # el registro por defecto va a stderr y ensucia la demo
         pass
@@ -109,7 +112,7 @@ class _Manejador(BaseHTTPRequestHandler):
         self.send_header("Content-Type", tipo)
         self.send_header("Content-Length", str(len(cuerpo)))
         self.end_headers()
-        if not self._solo_cabeceras:
+        if self.command != "HEAD":  # HEAD es GET sin cuerpo (RFC 9110)
             self.wfile.write(cuerpo)
 
     def _json(self, estado: int, datos: object) -> None:
@@ -137,48 +140,84 @@ class _Manejador(BaseHTTPRequestHandler):
     # --- quién puede preguntar ---
 
     def _host_valido(self) -> bool:
-        nombre, puerto = _host_y_puerto(self.headers.get("Host") or "")
+        crudos = self.headers.get_all("Host", [])
+        if len(crudos) != 1 or crudos[0].strip().endswith(":"):  # un solo Host, y sin puerto vacío
+            return False
+        nombre, puerto = _host_y_puerto(crudos[0])
         if nombre in HOSTS_LOCALES:
             return puerto in ("", str(self.server.server_address[1]))
         # el dominio público llega por el proxy inverso, que habla en el puerto estándar: sin puerto explícito
         return self.server.dominio_publico is not None and nombre == self.server.dominio_publico and puerto == ""
 
+    def _es_navegacion_a_pagina(self) -> bool:
+        """Un clic en un enlace desde otra web: GET de nivel superior a una de las tres páginas estáticas. Esa petición
+        lleva `Sec-Fetch-Site: cross-site` y ningún `Origin`, y no lee nada de la página que la originó."""
+        if self.command not in ("GET", "HEAD") or self.headers.get("Sec-Fetch-Mode") != "navigate":
+            return False
+        return self._ruta() in ESTATICOS
+
     def _origen_valido(self) -> bool:
         origen = self.headers.get("Origin")
         if origen is None:
-            return self.headers.get("Sec-Fetch-Site", "same-origin") != "cross-site"
-        partes = urlsplit(origen)
-        if "@" in partes.netloc:
+            # `cross-site` sin Origin solo es legítimo al llegar por un enlace a la página; la API sigue cerrada
+            return self.headers.get("Sec-Fetch-Site", "same-origin") != "cross-site" or self._es_navegacion_a_pagina()
+        try:
+            partes = urlsplit(origen)
+            puerto = partes.port
+        except ValueError:  # `http://[::1`, un puerto fuera de rango...
             return False
-        nombre, puerto = _host_y_puerto(f"[{partes.hostname}]" if ":" in (partes.hostname or "") else partes.netloc)
-        if partes.scheme == "http" and nombre in HOSTS_LOCALES:
-            return puerto in ("", str(self.server.server_address[1]))
+        if (
+            "@" in partes.netloc or partes.path or partes.query or partes.fragment
+        ):  # un Origin es esquema://host[:puerto]
+            return False
+        nombre = partes.hostname or ""
+        if partes.scheme == "http" and nombre in NOMBRES_LOCALES:
+            return puerto in (None, self.server.server_address[1])
         return (
             partes.scheme == "https"
             and self.server.dominio_publico is not None
             and nombre == self.server.dominio_publico
-            and puerto == ""
+            and puerto is None
         )
 
     def _rechazar_si_no_es_local(self) -> bool:
         if self._host_valido() and self._origen_valido():
             return False
+        publico = self.server.dominio_publico
         self._json(
             403,
             _error(
-                "el Host o el Origin de la petición no son locales.",
-                "el servidor solo atiende a esta página desde la propia máquina para que otra página no lea los datos.",
-                "abrir la interfaz desde http://127.0.0.1:<puerto>.",
+                "el Host o el Origin de la petición no son los permitidos.",
+                "el servidor solo atiende desde su propio nombre para que otra página no lea los datos.",
+                f"abrir la interfaz desde https://{publico}."
+                if publico
+                else "abrir la interfaz desde http://127.0.0.1:<puerto>.",
             ),
         )
         return True
+
+    def _ruta(self) -> str | None:
+        """La ruta de la petición, o None si la dirección está mal formada (por ejemplo `http://[::1`)."""
+        try:
+            return urlsplit(self.path).path
+        except ValueError:
+            return None
+
+    def _ruta_o_400(self) -> str | None:
+        ruta = self._ruta()
+        if ruta is None:
+            self._descartar_cuerpo()
+            self._json(400, _error("la dirección está mal formada.", "no se pudo leer la ruta.", "corregir la URL."))
+        return ruta
 
     # --- GET ---
 
     def do_GET(self):  # noqa: N802
         if self._rechazar_si_no_es_local():
             return
-        ruta = urlsplit(self.path).path
+        ruta = self._ruta_o_400()
+        if ruta is None:
+            return
         if ruta in ESTATICOS:
             return self._servir_estatico(ruta)
         if ruta == "/api/local":
@@ -194,13 +233,8 @@ class _Manejador(BaseHTTPRequestHandler):
             404, _error("no existe esa ruta.", "solo hay tres archivos y la API.", "volver a la página principal.")
         )
 
-    def do_HEAD(self):  # noqa: N802
-        """HEAD es GET sin cuerpo (RFC 9110): lo usan los verificadores de enlaces y de disponibilidad."""
-        self._solo_cabeceras = True
-        try:
-            self.do_GET()
-        finally:
-            self._solo_cabeceras = False
+    # HEAD es GET sin cuerpo (RFC 9110; `_responder` no lo escribe): lo usan los verificadores de enlaces.
+    do_HEAD = do_GET
 
     def _servir_estatico(self, ruta: str) -> None:
         nombre, tipo = ESTATICOS[ruta]
@@ -220,7 +254,10 @@ class _Manejador(BaseHTTPRequestHandler):
             self._descartar_cuerpo()
         if self._rechazar_si_no_es_local():
             return
-        if urlsplit(self.path).path != "/api/analisis":
+        ruta = self._ruta_o_400()
+        if ruta is None:
+            return
+        if ruta != "/api/analisis":
             self._descartar_cuerpo()
             return self._json(
                 404, _error("no existe esa ruta.", "solo se puede enviar a /api/analisis.", "corregir la URL.")
@@ -295,7 +332,9 @@ class _Manejador(BaseHTTPRequestHandler):
 class _Servidor(ThreadingHTTPServer):
     """Un hilo por conexión con tope, y un puerto que ningún otro programa puede compartir."""
 
-    allow_reuse_address = False
+    # Windows: sin reutilizar, para que otro socket no pueda quitarnos el puerto. POSIX: SO_REUSEADDR no deja que dos
+    # oyentes activos compartan el puerto, solo evita el EADDRINUSE por conexiones en TIME_WAIT tras un reinicio.
+    allow_reuse_address = not hasattr(socket, "SO_EXCLUSIVEADDRUSE")
 
     def __init__(self, direccion, manejador, max_conexiones: int):
         self._cupos = threading.BoundedSemaphore(max_conexiones)

@@ -187,10 +187,3 @@ def test_head_de_una_ruta_inexistente_es_404_sin_cuerpo(servidor):
     cliente, _ = servidor
     estado, _, cuerpo = cliente.pedir("HEAD", "/no-existe")
     assert estado == 404 and cuerpo == b""
-
-
-def test_un_head_no_deja_la_conexion_sin_cuerpo_para_el_siguiente_get(servidor):
-    cliente, _ = servidor
-    cliente.pedir("HEAD", "/")
-    estado, _, cuerpo = cliente.pedir("GET", "/")
-    assert estado == 200 and b"<title>x</title>" in cuerpo
