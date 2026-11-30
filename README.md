@@ -15,7 +15,7 @@ En la interfaz, cada cifra del informe se subraya y enlaza con el paso de la her
 
 ## Estado
 
-`feature_list.json` declara cada funcionalidad y `scripts/verificar.py` dice cuáles tienen una prueba que pasa. Hoy hay **13 de 16 verificadas**: carga y limpieza, energía y hora punta, calidad, conciliación con la factura, inferencia de unidades y cadencia, esquemas de CSV de otros locales, anomalías, reactiva y ahorro, lectura de recibos, el agente con verificador y revisor, y la interfaz. Pendientes: lectura del unifilar (F09, F15) y el arnés de evaluación (F12, en curso). Cobertura de pruebas: 99 %.
+`feature_list.json` declara cada funcionalidad y `scripts/verificar.py` dice cuáles tienen una prueba que pasa. Hoy hay **14 de 16 verificadas**: carga y limpieza, energía y hora punta, calidad, conciliación con la factura, inferencia de unidades y cadencia, esquemas de CSV de otros locales, anomalías, reactiva y ahorro, lectura de recibos, el agente con verificador y revisor, la interfaz y el arnés de evaluación. Pendiente: lectura del unifilar (F09, F15). Cobertura de pruebas: 99 %.
 
 ## Uso
 
@@ -25,6 +25,14 @@ python scripts/verificar.py --calidad          # estado de las funcionalidades +
 python -m agente_energia.web --demo            # interfaz con datos sintéticos y una tarifa de ejemplo
 python -m agente_energia.evaluacion            # línea base, LLM solo y agente contra anomalías de verdad conocida
 ```
+
+### Probarlo sin modelo ni GPU
+
+```powershell
+python -m agente_energia.web --demo --repetir demo/grabacion.json
+```
+
+`demo/grabacion.json` guarda lo que respondió **de verdad** Qwen3.5-9B a las tres preguntas sugeridas de la interfaz (se grabó con `--grabar`). Al reproducirlo, las herramientas y el verificador de cifras corren en vivo sobre los datos sintéticos: si una cifra grabada ya no tuviera respaldo, se marcaría igual. Una pregunta que no está grabada da un mensaje claro y no inventa una respuesta. Con `--retardo-demo 1.5` imita el ritmo de un modelo.
 
 La interfaz abre en `http://127.0.0.1:8765`. Hace falta un servidor de modelo compatible con la API de OpenAI (con herramientas): por ejemplo `transformers serve Qwen/Qwen3.5-9B --port 8100 --reasoning off`, y luego
 
