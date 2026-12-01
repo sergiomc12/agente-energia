@@ -15,6 +15,11 @@ const NOMBRES = {
   detectar_anomalias: "Anomalías de consumo",
   analizar_reactiva: "Energía reactiva",
   priorizar_acciones: "Acciones priorizadas",
+  topologia_del_local: "Plano unifilar",
+  consumo_por_mes: "Consumo por mes",
+  anomalias_mensuales: "Anomalías mensuales",
+  revision_de_recibos: "Revisión de recibos",
+  contraste_con_el_plano: "Contraste con el plano",
 };
 const CRITERIOS = {
   cifras_trazables: "Cifras trazables",

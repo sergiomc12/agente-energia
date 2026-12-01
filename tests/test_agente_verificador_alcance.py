@@ -24,7 +24,7 @@ def sin_respaldo(informe: str, contenido: dict = ACCION) -> list[str]:
     return [c.texto for c in verificar_cifras(informe, [paso(contenido)]).sin_respaldo]
 
 
-# --- detección del alcance en el texto -------------------------------------------------------------------------------
+# --- detección del alcance en el texto ----------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -40,7 +40,7 @@ def sin_respaldo(informe: str, contenido: dict = ACCION) -> list[str]:
         ("Ahorra S/ 904 por mes.", "mes"),
         ("Cuesta S/ 904 cada mes.", "mes"),
         ("Ahorro mensual de S/ 904.", "mes"),
-        ("Ahorra 3.520,49 soles en ese evento.", None),
+        ("Ahorra 3.520,49 soles en ese evento.", "periodo"),
         ("Ahorra 3.520,49 soles.", None),
     ],
 )
@@ -48,7 +48,7 @@ def test_el_alcance_temporal_se_lee_del_texto_que_rodea_a_la_cifra(informe, alca
     assert extraer_cifras(informe)[0].alcance == alcance
 
 
-# --- coincidencia de alcance con la fuente -------------------------------------------------------------------------
+# --- coincidencia de alcance con la fuente ------------------------------------------------------------------------
 
 
 def test_una_cifra_del_periodo_presentada_como_anual_no_se_respalda():
@@ -104,7 +104,7 @@ def test_si_otra_fuente_si_coincide_en_alcance_la_cifra_se_respalda():
     assert sin_respaldo("Ahorra S/ 500 al año.", contenido) == []
 
 
-# --- el reproche dice qué pasó, para que el modelo pueda corregirlo -------------------------------------------------
+# --- el reproche dice qué pasó, para que el modelo pueda corregirlo -----------------------------------------------
 
 
 def test_una_cifra_de_otro_alcance_explica_donde_esta_ese_valor_y_con_que_alcance():

@@ -87,7 +87,7 @@ def solo_local(tmp_path):
     httpd.server_close()
 
 
-# --- quién entra ----------------------------------------------------------------------------------------------------
+# --- quién entra --------------------------------------------------------------------------------------------------
 
 
 def test_el_dominio_publico_puede_leer_la_pagina_y_preguntar_por_https(publico):
@@ -164,7 +164,7 @@ def test_una_direccion_mal_formada_da_400_y_no_deja_la_conexion_muda(publico):
     assert _crudo(publico, peticion) == 400
 
 
-# --- quien llega por un enlace desde otra web -----------------------------------------------------------------------
+# --- quien llega por un enlace desde otra web ---------------------------------------------------------------------
 
 DESDE_OTRA_WEB = {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
 
@@ -204,7 +204,7 @@ def test_el_mensaje_de_rechazo_manda_al_visitante_al_dominio_publico(publico):
     assert f"https://{DOMINIO}" in cuerpo and "127.0.0.1" not in cuerpo
 
 
-# --- el dominio que se acepta -----------------------------------------------------------------------------------------
+# --- el dominio que se acepta -------------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -283,7 +283,7 @@ def test_en_local_sigue_atendiendo_un_analisis_a_la_vez(tmp_path):
         httpd.server_close()
 
 
-# --- el arranque: lo que se publica es la demostración grabada con datos sintéticos --------------------------------
+# --- el arranque: lo que se publica es la demostración grabada con datos sintéticos -------------------------------
 
 
 @pytest.fixture
@@ -313,7 +313,7 @@ def test_el_dominio_publico_exige_demo_y_repetir(sin_servidor, capsys, argumento
 def test_el_dominio_publico_no_admite_trazas_ni_configuracion(sin_servidor, capsys, extra):
     with pytest.raises(SystemExit):
         arranque.main(["--demo", "--repetir", "g.json", "--dominio-publico", DOMINIO, *extra])
-    assert "no admite --trazas ni --config" in capsys.readouterr().err
+    assert "no admite --trazas, --config ni --unifilar" in capsys.readouterr().err
 
 
 def test_un_dominio_mal_escrito_se_rechaza_antes_de_cargar_nada(sin_servidor, capsys):

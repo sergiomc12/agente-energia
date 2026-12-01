@@ -13,6 +13,7 @@ from agente_energia.agente.casete import ClienteReproductor
 from agente_energia.agente.catalogo import crear_registro, resumen_del_local
 from agente_energia.agente.cliente import ClienteLLM
 from agente_energia.agente.contexto import ContextoLocal
+from agente_energia.agente.contexto_recibos import ContextoRecibos
 from agente_energia.agente.flujo import analizar
 from agente_energia.agente.traza import escribir_traza
 from agente_energia.errores import ErrorDatos
@@ -28,6 +29,12 @@ PREGUNTAS_SUGERIDAS = (
     "¿Hay problemas en las mediciones que deba corregir antes de confiar en las cifras?",
     "¿Cuánto pago de más por energía reactiva y cómo lo evito?",
 )
+PREGUNTAS_SUGERIDAS_RECIBOS = (
+    "¿Dónde puedo ahorrar más con lo que dicen mis recibos?",
+    "¿Hay algún mes con un consumo o un precio fuera de lo normal?",
+    "¿Cuánto pago de más por energía reactiva y cómo lo evito?",
+    "¿Algún recibo trae un error que deba reclamar al proveedor?",
+)
 CLAVES_DE_CONFIGURACION = (
     "nombre",
     "jerarquia",
@@ -41,6 +48,7 @@ CLAVES_DE_CONFIGURACION = (
     "horario_cerrado",
     "feriados",
     "lectura",
+    "unifilar",
 )
 OPCIONES_DE_LECTURA = ("mapeo", "dayfirst", "separador", "decimal", "codificacion", "punto_unico")
 HORAS_DEL_DIA = 24
@@ -61,7 +69,8 @@ def _es_numero(valor: object) -> bool:
 def cargar_configuracion(ruta: str | Path) -> dict:
     """Lee el JSON con lo que no se puede inferir de las mediciones: jerarquía, facturas, tarifa, calendario...
 
-    Devuelve las opciones de `ContextoLocal` y, aparte, `lectura` (opciones de `cargar_csv`) si se dieron.
+    Devuelve las opciones de `ContextoLocal` y, aparte, `lectura` (opciones de `cargar_csv`) y `unifilar` (ruta del
+    plano, resuelta respecto al JSON) si se dieron.
     """
     ruta = Path(ruta)
     try:
@@ -79,6 +88,12 @@ def cargar_configuracion(ruta: str | Path) -> dict:
     for clave in ("nombre", "facturas_kwh"):
         if clave in datos:
             salida[clave] = datos[clave]
+    if "unifilar" in datos:
+        if not isinstance(datos["unifilar"], str) or not datos["unifilar"]:
+            raise _error(ruta, "«unifilar» debe ser la ruta de un plano .dxf (relativa a este archivo o absoluta)")
+        if datos["unifilar"].startswith(("\\\\", "//")):
+            raise _error(ruta, "«unifilar» no puede ser una ruta de red: copiar el plano a este equipo")
+        salida["unifilar"] = str(ruta.parent / datos["unifilar"])
     return salida
 
 
@@ -165,7 +180,7 @@ def _escribir_traza_si_se_pidio(carpeta: Path | None, resultado, pregunta: str) 
 
 
 def construir_aplicacion(
-    contexto: ContextoLocal,
+    contexto: ContextoLocal | ContextoRecibos,
     cliente: ClienteLLM,
     revisor: ClienteLLM | None,
     nombre_modelo: str,
@@ -200,7 +215,9 @@ def construir_aplicacion(
     estado = {
         "modelo": nombre_modelo,
         "revisor": revisor is not None,
-        "preguntas_sugeridas": list(PREGUNTAS_SUGERIDAS),
+        "preguntas_sugeridas": list(
+            PREGUNTAS_SUGERIDAS_RECIBOS if isinstance(contexto, ContextoRecibos) else PREGUNTAS_SUGERIDAS
+        ),
     }
     return crear_servidor(
         GestorDeTrabajos(ejecutar, max_simultaneos=max_simultaneos),

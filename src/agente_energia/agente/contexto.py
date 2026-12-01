@@ -16,6 +16,8 @@ from agente_energia.datos.carga import ReporteCarga, cargar_csv, normalizar
 from agente_energia.errores import ErrorDatos
 from agente_energia.herramientas.ahorro import Tarifa
 from agente_energia.herramientas.energia import CALENDARIO_2026, CalendarioPunta
+from agente_energia.unifilar.cruce import Cruce
+from agente_energia.unifilar.topologia import Topologia
 
 _MES = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 
@@ -35,6 +37,8 @@ class ContextoLocal:
     capacidad_kvar: Mapping[str, float] = field(default_factory=dict)  # medidor padre -> kvar de su banco
     punto_facturacion: str | None = None  # el punto cuyo exceso de reactiva cobra la factura
     horario_cerrado: tuple[float, float] | None = None  # (desde, hasta) en horas; None = inferirlo de los datos
+    topologia: Topologia | None = None  # lo que dice el plano (unifilar); ver `agente.unifilar_contexto.con_unifilar`
+    cruce_unifilar: Cruce | None = None  # nombres del plano emparejados con los puntos de medición
     cache: dict = field(default_factory=dict, compare=False, repr=False)
 
     def __post_init__(self) -> None:

@@ -1,4 +1,5 @@
-"""Arranque de la interfaz: `python -m agente_energia.web --demo` o `--csv ruta [--config local.json]`.
+"""Arranque de la interfaz: `python -m agente_energia.web --demo`, `--csv ruta [--config local.json]` o, sin CSV,
+`--recibos ruta [--unifilar plano.dxf]`.
 
 El modelo se define con AGENTE_LLM_URL, AGENTE_LLM_MODELO y AGENTE_LLM_API_KEY (por defecto, un servidor local
 compatible con OpenAI); el revisor puede usar otro con AGENTE_REVISOR_URL, AGENTE_REVISOR_MODELO y
@@ -14,9 +15,17 @@ from pathlib import Path
 from agente_energia.agente.casete import MAX_RETARDO_S, Casete, ClienteGrabador, ClienteReproductor
 from agente_energia.agente.cliente import ClienteLLM, ClienteOpenAI
 from agente_energia.agente.contexto import ContextoLocal
+from agente_energia.agente.contexto_recibos import ContextoRecibos
+from agente_energia.agente.unifilar_contexto import con_unifilar
 from agente_energia.errores import ErrorDatos
 from agente_energia.herramientas.ahorro import Tarifa
+from agente_energia.recibos.archivo import cargar_recibos, llamar_modelo_de
+from agente_energia.recibos.leido import ReciboLeido
 from agente_energia.sintetico.generador import ConfigSintetica, generar
+from agente_energia.sintetico.plano import plano_del_local_sintetico
+from agente_energia.sintetico.recibos import ConfigRecibos, recibos_sinteticos
+from agente_energia.unifilar import leer_unifilar
+from agente_energia.unifilar.topologia import construir_topologia
 from agente_energia.web.aplicacion import cargar_configuracion, construir_aplicacion
 from agente_energia.web.servidor import PUERTO_POR_DEFECTO, validar_dominio_publico
 
@@ -25,7 +34,14 @@ JERARQUIA_DEMO = {"S1 General": ("S1 Chiller", "S1 Alumbrado 1", "S1 Alumbrado 2
 # precios inventados para la demostración: ninguna distribuidora real
 TARIFA_DEMO = Tarifa(precio_kwh_punta=0.52, precio_kwh_fuera_punta=0.31, precio_kw_hp_mes=38.0, precio_kvarh=0.05)
 NOMBRE_DEMO = "Local de demostración (datos sintéticos y tarifa de ejemplo)"
+NOMBRE_DEMO_RECIBOS = "Local de demostración (solo recibos y plano sintéticos)"
+# la demostración sin mediciones: 8 recibos con un salto de consumo, un salto de precio, un recibo que no cuadra
+# y un exceso de reactiva sostenido que el banco de condensadores del plano ya debería compensar
+CONFIG_DEMO_RECIBOS = ConfigRecibos(
+    meses=8, mes_con_salto=3, mes_con_precio_alto=5, mes_con_error=6, reactiva_desde=2, semilla=7
+)
 TIMEOUT_DEL_MODELO_S = 900
+MAX_TOKENS_EXTRACCION = 8000  # el modelo local razona antes de dar el JSON y 1 500 tokens lo cortarían
 
 
 def _argumentos(argv: list[str]) -> argparse.Namespace:
@@ -35,7 +51,35 @@ def _argumentos(argv: list[str]) -> argparse.Namespace:
         "--demo", action="store_true", help="datos sintéticos de un local, con anomalías de verdad conocida"
     )
     origen.add_argument("--csv", help="ruta del CSV de consumo del local")
+    origen.add_argument(
+        "--recibos",
+        metavar="RUTA",
+        help="sin CSV: un recibo PDF, una carpeta de PDF (los lee el modelo) o un JSON de recibos ya "
+        "estructurados; con --unifilar contrasta lo facturado con el plano",
+    )
+    origen.add_argument(
+        "--demo-recibos",
+        action="store_true",
+        help="demostración del modo sin mediciones: recibos y plano sintéticos con anomalías de verdad conocida",
+    )
     parser.add_argument("--config", help="JSON con jerarquía, facturas, tarifa, calendario y opciones de lectura")
+    parser.add_argument(
+        "--unifilar",
+        metavar="PLANO.dxf",
+        help="plano unifilar en DXF (un DWG se convierte antes con dwg2dxf): deriva la jerarquía de medidores y la "
+        "potencia instalada; lo escrito en --config manda sobre el plano",
+    )
+    parser.add_argument(
+        "--tipo-cambio",
+        type=_tipo_de_cambio,
+        help="con --recibos: soles por dólar del contrato; sin él, lo valorado en dólares no se compara con "
+        "lo valorado en soles",
+    )
+    parser.add_argument(
+        "--permitir-modelo-remoto",
+        action="store_true",
+        help="con --recibos en PDF: acepta que el texto de los recibos viaje a un modelo que no es local",
+    )
     parser.add_argument("--nombre", help="nombre del local en pantalla")
     parser.add_argument("--puerto", type=int, default=PUERTO_POR_DEFECTO)
     parser.add_argument("--sin-revisor", action="store_true", help="no usar el revisor independiente")
@@ -63,9 +107,22 @@ def _argumentos(argv: list[str]) -> argparse.Namespace:
     args = parser.parse_args(argv)
     if args.retardo_demo and not args.repetir:
         parser.error("--retardo-demo solo tiene sentido con --repetir")
+    if args.unifilar and (args.demo or args.demo_recibos):
+        parser.error("--unifilar necesita --csv o --recibos: la demostración trae sus propios datos sintéticos")
+    if args.config and (args.recibos or args.demo_recibos):
+        parser.error("--config es del modo con CSV: con --recibos use --unifilar y --tipo-cambio")
+    if args.tipo_cambio is not None and not args.recibos:
+        parser.error("--tipo-cambio solo tiene sentido con --recibos")
     if args.dominio_publico:
         _exigir_solo_demostracion(parser, args)
     return args
+
+
+def _tipo_de_cambio(texto: str) -> float:
+    valor = float(texto)
+    if not math.isfinite(valor) or valor <= 0:
+        raise argparse.ArgumentTypeError(f"debe ser un número positivo (soles por dólar), no {texto!r}")
+    return valor
 
 
 def _segundos(texto: str) -> float:
@@ -77,12 +134,12 @@ def _segundos(texto: str) -> float:
 
 def _exigir_solo_demostracion(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     """Lo que se publica en internet es la demostración grabada con datos sintéticos, nunca el análisis de un local."""
-    if not (args.demo and args.repetir):
+    if not ((args.demo or args.demo_recibos) and args.repetir):
         parser.error(
             "--dominio-publico exige --demo y --repetir: solo se expone la demostración grabada, nunca datos reales"
         )
-    if args.trazas or args.config:
-        parser.error("--dominio-publico no admite --trazas ni --config")
+    if args.trazas or args.config or args.unifilar:
+        parser.error("--dominio-publico no admite --trazas, --config ni --unifilar")
     try:
         args.dominio_publico = validar_dominio_publico(args.dominio_publico)
     except ErrorDatos as error:
@@ -95,14 +152,52 @@ def contexto_demo(nombre: str | None = None) -> ContextoLocal:
     return ContextoLocal.desde_crudo(crudo, nombre=nombre or NOMBRE_DEMO, jerarquia=JERARQUIA_DEMO, tarifa=TARIFA_DEMO)
 
 
-def _contexto(args: argparse.Namespace) -> ContextoLocal:
+def contexto_demo_recibos(nombre: str | None = None) -> ContextoRecibos:
+    """El local de la demostración sin mediciones: mismos recibos y plano en cualquier máquina (semilla fija)."""
+    recibos, _ = recibos_sinteticos(CONFIG_DEMO_RECIBOS)
+    lecturas = tuple(ReciboLeido.desde_recibo(r) for r in recibos)
+    contexto = ContextoRecibos(lecturas, nombre=nombre or NOMBRE_DEMO_RECIBOS)
+    return contexto.con_topologia(construir_topologia(plano_del_local_sintetico(), origen="plano de demostración"))
+
+
+def _contexto_de_recibos(args: argparse.Namespace) -> ContextoRecibos:
+    solo_json = Path(args.recibos).suffix.lower() == ".json"
+    extractor = None
+    if not solo_json:
+        cliente = ClienteOpenAI.desde_entorno(timeout_s=TIMEOUT_DEL_MODELO_S, max_tokens=MAX_TOKENS_EXTRACCION)
+        if not cliente.es_local and not args.permitir_modelo_remoto:
+            raise ErrorDatos(
+                f"ERROR: leer los PDF mandaría su texto completo a {cliente.url_visible}, que no es esta máquina.\n"
+                "WHY: un recibo trae el nombre, la dirección y el consumo del cliente, y se enviaría antes de poder "
+                "avisarte.\n"
+                "FIX: usar un modelo local (AGENTE_LLM_URL), pasar los recibos ya estructurados en un JSON, o "
+                "añadir --permitir-modelo-remoto si aceptas ese envío."
+            )
+        extractor = llamar_modelo_de(cliente)
+    lecturas, avisos = cargar_recibos(args.recibos, extractor)
+    for aviso in avisos:
+        print(f"AVISO: {aviso}", file=sys.stderr)
+    contexto = ContextoRecibos(
+        lecturas, nombre=args.nombre or "local", tipo_cambio=args.tipo_cambio, avisos_de_carga=tuple(avisos)
+    )
+    return contexto.con_topologia(leer_unifilar(args.unifilar)) if args.unifilar else contexto
+
+
+def _contexto(args: argparse.Namespace) -> ContextoLocal | ContextoRecibos:
     if args.demo:
         return contexto_demo(args.nombre)
+    if args.demo_recibos:
+        return contexto_demo_recibos(args.nombre)
+    if args.recibos:
+        return _contexto_de_recibos(args)
     opciones = cargar_configuracion(args.config) if args.config else {}
     lectura = opciones.pop("lectura", None)
+    plano_de_la_config = opciones.pop("unifilar", None)
     if args.nombre:
         opciones["nombre"] = args.nombre
-    return ContextoLocal.desde_csv(args.csv, lectura=lectura, **opciones)
+    contexto = ContextoLocal.desde_csv(args.csv, lectura=lectura, **opciones)
+    plano = args.unifilar or plano_de_la_config
+    return con_unifilar(contexto, leer_unifilar(plano)) if plano else contexto
 
 
 def _avisar_si_no_es_local(*clientes: ClienteOpenAI | None) -> None:
@@ -132,7 +227,7 @@ def _clientes(args: argparse.Namespace) -> tuple[ClienteLLM, ClienteLLM | None]:
         else ClienteOpenAI.desde_entorno(prefijo="AGENTE_REVISOR", timeout_s=TIMEOUT_DEL_MODELO_S)
     )
     if args.grabar:
-        grabacion = Casete.abrir(args.grabar, sinteticos=args.demo)
+        grabacion = Casete.abrir(args.grabar, sinteticos=args.demo or args.demo_recibos)
         return ClienteGrabador(cliente, grabacion), None if revisor is None else ClienteGrabador(revisor, grabacion)
     return cliente, revisor
 

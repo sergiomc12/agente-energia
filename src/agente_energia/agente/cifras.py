@@ -6,6 +6,7 @@ la precisión con que se escribió: «17,4» se respalda con 17,4382 porque es e
 no porque se parezca.
 """
 
+import math
 import re
 import unicodedata
 from dataclasses import dataclass, replace
@@ -32,6 +33,9 @@ UNIDADES = (
     (r"%|por ciento", "porcentaje", 1.0),
     (r"(?:nuevos\s+)?(?:soles|sol)", "soles", 1.0),
     (r"d[óo]lares|USD", "dolares", 1.0),
+    # el símbolo DETRÁS del número («103,85 US$/MWh»); si lo sigue otro número es el prefijo de esa cifra («07 S/ 45,6»)
+    (r"US\$(?!\s*\d)", "dolares", 1.0),
+    (r"S/\.?(?!\s*\d)", "soles", 1.0),
 )
 _GRUPOS_DE_UNIDAD = "|".join(f"(?P<u{i}>{patron})" for i, (patron, _, _) in enumerate(UNIDADES))
 _FLAGS = re.IGNORECASE
@@ -41,13 +45,19 @@ _PATRON_DESPUES = re.compile(
 _PATRON_ANTES = re.compile(rf"(?<![\w])(?P<pre>S/\.?|US\$|USD|PEN)\s*(?P<num>{_NUMERO}){_MULTIPLICADOR}", _FLAGS)
 _PATRON_RANGO = re.compile(rf"(?<![\w.,])(?P<num>{_NUMERO})\s*(?:y|a|hasta|-|–|—)\s*$", _FLAGS)
 _VENTANA_DE_RANGO = 40
-_ANIO = r"(?:al\s+año|por\s+año|cada\s+año|anualmente|anual(?:es)?)"
-_MES = r"(?:al\s+mes|por\s+mes|cada\s+mes|mensualmente|mensual(?:es)?)"
+_ANIO = r"(?:al\s+año|por\s+año|cada\s+año|/\s*año|anualmente|anual(?:es)?)"
+_MES = r"(?:al\s+mes|por\s+mes|cada\s+mes|/\s*mes|mensualmente|mensual(?:es)?)"
+# el total de un evento («en el evento», «del evento»): no es ni mensual ni anual. Un «periodo» suelto no cuenta: puede
+# ser un mes completo y llamarlo «evento» sería inventar un alcance
+_EVENTO = r"(?:(?:en|durante|para)\s+(?:el|ese|este|dicho)\s+evento|del\s+evento|por\s+evento)"
 _ALCANCE_DESPUES = re.compile(
-    rf"\s*(?:\([^)]{{0,40}}\)\s*)?(?:(?:sin|con)\s+IGV\s*)?(?:(?P<anio>{_ANIO})|(?P<mes>{_MES}))", re.IGNORECASE
+    rf"\s*(?:\([^)]{{0,40}}\)\s*)?(?:(?:sin|con)\s+IGV\s*)?(?:\(\s*)?"
+    rf"(?:(?P<anio>{_ANIO})|(?P<mes>{_MES})|(?P<evento>{_EVENTO}))",
+    re.IGNORECASE,
 )
 _ALCANCE_ANTES = re.compile(
-    rf"(?:(?P<anio>{_ANIO})|(?P<mes>{_MES}))\s*(?::|(?:es\s+|será\s+|son\s+)?de)?\s*$", re.IGNORECASE
+    rf"(?:(?P<anio>{_ANIO})|(?P<mes>{_MES})|(?P<evento>{_EVENTO}))\s*(?::|(?:es\s+|será\s+|son\s+)?de)?\s*$",
+    re.IGNORECASE,
 )
 _VENTANA_DE_ALCANCE = 40
 _ESPACIOS = re.compile(f"[{SEPARADORES_DE_MILES}]")
@@ -63,7 +73,7 @@ class CifraExtraida:
     valores: tuple[float, ...]  # lecturas posibles del número, ya con el multiplicador («13 mil» = 13000)
     tolerancias: tuple[float, ...]  # medio paso del último dígito mostrado, en la unidad escrita
     escala: float  # factor de la unidad escrita a la unidad base de la familia (MWh -> kWh = 1000)
-    alcance: str | None = None  # «anio» o «mes» si el texto dice «al año» o «al mes» junto a la cifra
+    alcance: str | None = None  # «anio», «mes» o «periodo» (evento) si el texto lo dice junto a la cifra
 
 
 def valores_posibles(texto: str) -> tuple[float, ...]:
@@ -71,6 +81,8 @@ def valores_posibles(texto: str) -> tuple[float, ...]:
     try:
         lecturas = _lecturas(_ESPACIOS.sub("", texto.strip()))
     except ValueError:
+        return ()
+    if not all(math.isfinite(v) for v in lecturas):  # un número de cientos de dígitos no es un valor
         return ()
     vistos: list[float] = []
     for lectura in lecturas:
@@ -166,12 +178,13 @@ def _cifra_previa_de_un_rango(texto: str, inicio: int, unidad_escrita: str, fami
 
 
 def _alcance(texto: str, inicio: int, fin: int) -> str | None:
-    """«anio» o «mes» si el texto que rodea a la cifra le da ese alcance temporal («al año», «mensual de»...)."""
+    """«anio», «mes» o «periodo» (el total de un evento) si el texto que rodea a la cifra le da ese alcance temporal
+    («al año», «mensual de», «en el evento»...)."""
     despues = _ALCANCE_DESPUES.match(texto, fin)
     antes = _ALCANCE_ANTES.search(texto[max(0, inicio - _VENTANA_DE_ALCANCE) : inicio])
     for coincidencia in (despues, antes):
         if coincidencia is not None:
-            return "anio" if coincidencia.group("anio") else "mes"
+            return "anio" if coincidencia.group("anio") else "mes" if coincidencia.group("mes") else "periodo"
     return None
 
 

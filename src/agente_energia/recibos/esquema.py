@@ -23,7 +23,9 @@ from agente_energia.recibos.unidades import (
 if TYPE_CHECKING:
     import pandas as pd
 
-Numero = Annotated[float, Field(allow_inf_nan=False)]
+# un recibo no trae cifras de más de un billón: con 1e308 la suma de dos importes se desbordaba
+Numero = Annotated[float, Field(allow_inf_nan=False, ge=-1e12, le=1e12)]
+MAX_CONCEPTOS_POR_FACTURA = 500  # un recibo trae decenas de líneas; cientos de miles es un archivo hostil
 
 ALIAS_DE_MONEDA = {
     "us$": "USD",
@@ -92,7 +94,9 @@ class Factura(_Modelo):
 
     moneda: str = Field(min_length=1, description="Código de moneda: USD para US$, PEN para S/, EUR para euros")
     conceptos: tuple[Concepto, ...] = Field(
-        default=(), description="Líneas de detalle; sin subtotales, IGV ni totales, que van en sus campos"
+        default=(),
+        max_length=MAX_CONCEPTOS_POR_FACTURA,
+        description="Líneas de detalle; sin subtotales, IGV ni totales, que van en sus campos",
     )
     subtotal: Numero | None = Field(default=None, description="Subtotal de la factura (antes del IGV), o null")
     igv: Numero | None = Field(default=None, description="Importe del IGV (o impuesto equivalente), o null")

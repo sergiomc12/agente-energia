@@ -50,9 +50,9 @@ class GestorDeTrabajos:
         with self._cerrojo:
             if self._en_curso() >= self._max_simultaneos:
                 raise ErrorOcupado(
-                    "ERROR: ya hay un análisis en curso.\n"
-                    "WHY: el modelo atiende un análisis a la vez para no saturar la máquina.\n"
-                    "FIX: esperar a que termine el análisis actual y volver a preguntar."
+                    f"ERROR: ya hay {self._max_simultaneos} análisis en curso (el máximo).\n"
+                    "WHY: se limita cuántos corren a la vez para no saturar la máquina.\n"
+                    "FIX: esperar a que termine uno y volver a preguntar."
                 )
             id_ = uuid.uuid4().hex[:12]
             self._trabajos[id_] = {

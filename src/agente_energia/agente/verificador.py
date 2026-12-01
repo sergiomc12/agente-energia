@@ -31,6 +31,14 @@ __all__ = [
 ]
 
 _EPSILON_RELATIVO = 1e-9
+# Herramientas cuyo TEXTO viene de un archivo ajeno (nombres de un plano, líneas de un recibo): sus cifras
+# escritas no son fuente,
+# porque un nombre como «Ahorro S/ 99999 al año» no puede dar respaldo. Sus campos numéricos sí valen.
+# `resumen_del_local` incluye monedas, nombres de archivo y avisos de carga que vienen de los recibos y del plano
+HERRAMIENTAS_CON_TEXTO_AJENO = frozenset({"topologia_del_local", "revision_de_recibos", "resumen_del_local"})
+# El alcance «evento» solo se exige a lo que se suma (dinero, energía): una potencia o un porcentaje no son
+# «del evento» ni «del mes» en el mismo sentido.
+FAMILIAS_ADITIVAS = frozenset({"soles", "dolares", "energia", "reactiva"})
 MAX_CHARS_INFORME = 30_000  # un informe mucho más largo es una repetición sin fin, no un informe: no se verifica
 _CLAVES_DE_UNIDAD = (
     ({"soles", "pen", "monto", "importe", "costo", "igv"}, "soles", 1.0),
@@ -85,6 +93,7 @@ class _Fuente:
     nombre: str
     paso: int | None
     alcances: frozenset[str] = frozenset()  # año o mes si su clave (o su texto) lo dice; vacío = sin alcance
+    de_texto: bool = False  # la cifra salió de dentro de un texto y no de un campo numérico con su clave
 
 
 # --- fuentes ------------------------------------------------------------------------------------------------------
@@ -113,55 +122,81 @@ def _alcances_de_claves(claves: tuple[str, ...]) -> frozenset[str]:
     return frozenset(alcance for conjunto, alcance in _PALABRAS_DE_ALCANCE if palabras & conjunto)
 
 
-def _hojas(nodo, unidad: tuple[str, float] | None, claves: tuple[str, ...] = ()):
-    """(valor en unidad base, familia, alcances) de cada hoja numérica con unidad, y de las cifras de sus textos."""
+def _hojas(nodo, unidad: tuple[str, float] | None, claves: tuple[str, ...] = (), con_texto: bool = True):
+    """(valor en unidad base, familia, alcances, de_texto) de cada hoja numérica con unidad, y de las cifras de
+    sus textos (si `con_texto`)."""
     if isinstance(nodo, dict):
         for clave, valor in nodo.items():
-            yield from _hojas(valor, _unidad_de_clave(str(clave)) or unidad, (*claves, str(clave)))
+            yield from _hojas(valor, _unidad_de_clave(str(clave)) or unidad, (*claves, str(clave)), con_texto)
     elif isinstance(nodo, (list, tuple)):
         for elemento in nodo:
-            yield from _hojas(elemento, unidad, claves)
+            yield from _hojas(elemento, unidad, claves, con_texto)
     elif isinstance(nodo, str):
-        for cifra in extraer_cifras(nodo):
+        for cifra in extraer_cifras(nodo) if con_texto else ():
             alcances = frozenset({cifra.alcance}) if cifra.alcance else frozenset()
             for valor in cifra.valores:
-                yield abs(valor) * cifra.escala, cifra.unidad, alcances
+                yield abs(valor) * cifra.escala, cifra.unidad, alcances, True
     elif isinstance(nodo, (int, float)) and not isinstance(nodo, bool) and unidad is not None:
         familia, escala = unidad
         magnitud = abs(float(nodo)) * escala
         alcances = _alcances_de_claves(claves)
-        yield magnitud, familia, alcances
+        yield magnitud, familia, alcances, False
         if familia == "porcentaje" and magnitud <= 1:  # una fracción (0,22) también se escribe «22 %»
-            yield magnitud * 100, familia, alcances
+            yield magnitud * 100, familia, alcances, False
 
 
 def _fuentes_por_familia(traza: Sequence, pregunta: str) -> dict[str, list[_Fuente]]:
     fuentes: dict[str, list[_Fuente]] = {}
     for paso in traza:
         nombre = f"{paso.herramienta} (paso {paso.indice})"
-        for valor, familia, alcances in _hojas(_contenido_visible(paso), None):
-            fuentes.setdefault(familia, []).append(_Fuente(valor, nombre, paso.indice, alcances))
+        con_texto = paso.herramienta not in HERRAMIENTAS_CON_TEXTO_AJENO
+        for valor, familia, alcances, de_texto in _hojas(_contenido_visible(paso), None, con_texto=con_texto):
+            fuentes.setdefault(familia, []).append(_Fuente(valor, nombre, paso.indice, alcances, de_texto))
     for cifra in extraer_cifras(pregunta):
         for valor in cifra.valores:
             fuentes.setdefault(cifra.unidad, []).append(_Fuente(abs(valor) * cifra.escala, "pregunta", None))
     return fuentes
 
 
-def _respaldo(cifra: CifraExtraida, fuentes: dict[str, list[_Fuente]]) -> tuple[_Fuente | None, _Fuente | None]:
-    """(fuente que respalda la cifra, fuente con ese valor pero de otro alcance temporal si solo hay de esas)."""
-    de_otro_alcance = None
-    candidatas = fuentes.get(cifra.unidad, ())
-    for valor, tolerancia in zip(cifra.valores, cifra.tolerancias, strict=True):
+def _lectura_que_coincide(cifra: CifraExtraida, fuente: _Fuente) -> int | None:
+    """Índice de la primera lectura del número escrito que iguala a la fuente, al redondeo con que se escribió."""
+    for i, (valor, tolerancia) in enumerate(zip(cifra.valores, cifra.tolerancias, strict=True)):
         objetivo, margen = abs(valor) * cifra.escala, tolerancia * cifra.escala
-        for fuente in candidatas:
-            if not abs(objetivo - fuente.valor) <= margen + _EPSILON_RELATIVO * max(1.0, fuente.valor):
-                continue
-            # «al año» exige una fuente anual: el mismo número de otro alcance (mes, periodo) no lo respalda
-            if cifra.alcance and fuente.alcances and cifra.alcance not in fuente.alcances:
-                de_otro_alcance = de_otro_alcance or fuente
-                continue
-            return fuente, None
-    return None, de_otro_alcance
+        if abs(objetivo - fuente.valor) <= margen + _EPSILON_RELATIVO * max(1.0, fuente.valor):
+            return i
+    return None
+
+
+def _respaldo(cifra: CifraExtraida, fuentes: dict[str, list[_Fuente]]) -> tuple[_Fuente | None, _Fuente | None]:
+    """(fuente que respalda la cifra, fuente con ese valor pero de otro alcance temporal si solo hay de esas).
+
+    Entre las fuentes que coinciden se prefiere la de la lectura más probable del número (la primera). Después:
+    «al año» exige una fuente anual: el mismo número de otro alcance (mes, evento) no lo respalda. Una fuente SIN
+    alcance respalda cualquier alcance si es un campo con su clave (una clave neutra como `monto_soles`: se documentó
+    así), pero una cifra suelta dentro de un TEXTO solo si ninguna otra fuente del mismo valor declara un alcance: si el
+    mismo número figura como total de un evento en un campo estructurado y, repetido sin alcance, dentro de una frase
+    (`frase_de_ahorro`), el campo manda. Sin esa regla «3.520 soles al año» pasaba siendo el total de un evento.
+    """
+    ordenadas = sorted(
+        ((i, f) for f in fuentes.get(cifra.unidad, ()) if (i := _lectura_que_coincide(cifra, f)) is not None),
+        key=lambda par: par[0],
+    )
+    coinciden = [f for _, f in ordenadas]
+    if not coinciden:
+        return None, None
+    alcance = None if cifra.alcance == "periodo" and cifra.unidad not in FAMILIAS_ADITIVAS else cifra.alcance
+    if alcance is None:
+        return coinciden[0], None
+    compatible = next((f for f in coinciden if alcance in f.alcances), None)
+    if compatible is not None:
+        return compatible, None
+    neutra_de_clave = next((f for f in coinciden if not f.alcances and not f.de_texto), None)
+    if neutra_de_clave is not None:
+        return neutra_de_clave, None
+    con_alcance = next((f for f in coinciden if f.alcances), None)
+    if con_alcance is not None:
+        return None, con_alcance
+    return coinciden[0], None
 
 
 def _motivo_de_alcance(cifra: CifraExtraida, fuente: _Fuente | None) -> str | None:
@@ -175,7 +210,7 @@ def _motivo_de_alcance(cifra: CifraExtraida, fuente: _Fuente | None) -> str | No
     )
 
 
-# --- hallazgos graves omitidos ---------------------------------------------------------------------------------------
+# --- hallazgos graves omitidos ------------------------------------------------------------------------------------
 
 
 def _normalizar(texto: str) -> str:

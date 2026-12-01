@@ -1,8 +1,13 @@
 """Conciliación de los medidores contra la factura, y ganancia de un medidor padre frente a sus hijos.
 
-En la práctica un medidor puede estar mal escalado (relación de transformador de corriente mal programada,
-una rama en paralelo sin medir...). El total del local no se da por la suma de los medidores: se concilia contra
-la factura, que es la verdad del dinero, estimando un factor de escala por medidor y declarándolo como estimado.
+Criterio de producto: **el consumo que manda es el medido por el sistema**, no el de la factura. Medidor y factura
+nunca coinciden al 100 %, y al cliente le sirve conocer la diferencia para revisarla con su proveedor. Este módulo no
+corrige ninguna lectura ni la sustituye por la factura.
+
+En la práctica un medidor puede estar mal escalado (relación de transformador de corriente mal programada, una rama en
+paralelo sin medir...). El total del local no se da por la suma de los medidores: se contrasta con la factura y, cuando
+la diferencia es grande y estable, se estima un factor de escala por medidor como HIPÓTESIS que la explica, declarada
+como estimada y con su causa probable sin verificar.
 
 Dos fuentes de evidencia independientes:
 - `conciliar`: compara la energía (o la demanda) mensual de los medidores de entrada con la de la factura.
@@ -36,6 +41,7 @@ FACTOR_PERDIDAS_PLAUSIBLE = (0.95, 1.15)
 VECES_RESIDUO_ATIPICO = 2.5  # un mes se aparta más de 2,5 veces la tolerancia: atípico
 DIFERENCIA_FACTORES_AMBIGUA = 0.2
 TOLERANCIA_TC = 0.04
+MAX_RELACIONES_TC = 12  # un local tiene unas pocas; más es ruido y las parejas crecen con el cuadrado
 FACTOR_PLAUSIBLE = (0.5, 3.0)
 MIN_DIAS = 20
 MIN_FILAS_POR_DIA = 4  # piso del número de lecturas por día; el mínimo real se adapta a la cadencia
@@ -141,7 +147,7 @@ def _causas(factores: dict[str, float], relaciones_tc: tuple[float, ...], tolera
     for punto, f in factores.items():
         if abs(f - 1) * 100 <= tolerancia_pct:
             continue
-        for instalada, programada in itertools.permutations(relaciones_tc, 2):
+        for instalada, programada in itertools.permutations(relaciones_tc[:MAX_RELACIONES_TC], 2):
             if abs(f - instalada / programada) / (instalada / programada) <= TOLERANCIA_TC:
                 causas.append(
                     f"{punto}: el factor {f:.2f} coincide con la razón {instalada:g}/{programada:g} entre "
@@ -502,7 +508,8 @@ def estimar_ganancia_padre(
     La carga sin medir que no varíe junto con los hijos no sesga la ganancia; solo añade ruido. Si la carga sin
     medir varía a la par que los hijos (p. ej. por el horario comercial), la ganancia queda sesgada.
 
-    Se decide con el intervalo de confianza (ganancia +/- 2 errores estándar): «consistente» si TODO el
+    Se decide con el intervalo de confianza (ganancia ± el valor crítico de Student por el error estándar robusto:
+    ~2 con muchos días independientes, más con pocos): «consistente» si TODO el
     intervalo queda en 1 +/- 0,10; «padre_subestima» si queda por debajo de 0,90; «padre_mayor_que_hijos» si
     queda por encima de 1,10 (puede ser carga sin medir: no implica mala calibración); en otro caso, o con
     datos degenerados, «no_determinable» con su `motivo`. El mínimo de lecturas por día se adapta a la cadencia.
