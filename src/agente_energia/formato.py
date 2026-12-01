@@ -14,3 +14,8 @@ def numero_es(valor: float, decimales: int = 0) -> str:
 def soles_es(valor: float) -> str:
     """Monto en soles con dos decimales: 1090 -> «S/ 1.090,00»."""
     return f"S/ {numero_es(valor, 2)}"
+
+
+def dolares_es(valor: float) -> str:
+    """Monto en dólares con dos decimales: 1090 -> «US$ 1.090,00»."""
+    return f"US$ {numero_es(valor, 2)}"

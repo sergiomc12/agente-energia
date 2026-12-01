@@ -1,4 +1,5 @@
-"""Revisor independiente: un segundo modelo, con contexto limpio, puntúa el informe contra la evidencia.
+"""Revisor independiente: un segundo pase del modelo (otro modelo si se define AGENTE_REVISOR_MODELO), con contexto
+limpio, puntúa el informe contra la evidencia.
 
 No ve la conversación del agente ni su prompt: solo la pregunta, el informe y la evidencia (qué herramientas
 se llamaron y qué devolvieron), entregados como DATOS entre marcas aleatorias. Un modelo distinto da más

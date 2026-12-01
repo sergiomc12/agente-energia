@@ -30,6 +30,7 @@ from agente_energia.recibos.citas import (
 )
 from agente_energia.recibos.esquema import Recibo
 from agente_energia.recibos.pdf import leer_texto_pdf
+from agente_energia.recibos.periodo import periodo_del_texto
 from agente_energia.recibos.reconciliacion import (
     ResultadoReconciliacion,
     Tolerancias,
@@ -239,10 +240,29 @@ def _validar_entradas(texto: str, max_intentos: int) -> None:
         )
 
 
+def _periodo_con_el_texto(recibo: Recibo, texto: str) -> tuple[Recibo, str | None, bool]:
+    """(recibo, aviso, contradice): si el modelo dejó el periodo vacío y el texto lo dice claro, lo toma el código; si
+    el modelo trajo uno que el texto contradice, no se pisa en silencio: se avisa y baja el veredicto."""
+    del_texto = periodo_del_texto(texto)
+    if del_texto is None or del_texto == recibo.periodo:
+        return recibo, None, False
+    if recibo.periodo is None:
+        aviso = (
+            "El modelo no trajo el periodo y se tomó del texto del recibo por código: "
+            f"{del_texto.mes:02d}/{del_texto.anio}."
+        )
+        return recibo.model_copy(update={"periodo": del_texto}), aviso, False
+    aviso = (
+        f"El periodo que trajo el modelo ({recibo.periodo.mes:02d}/{recibo.periodo.anio}) contradice al que dice el "
+        f"texto del recibo ({del_texto.mes:02d}/{del_texto.anio})."
+    )
+    return recibo, aviso, True
+
+
 def _armar_resultado(
     intento: _Intento, texto: str, numero_intento: int, fallos: list[str], tolerancias: Tolerancias | None
 ) -> ResultadoRecibo:
-    recibo = intento.recibo
+    recibo, aviso_periodo, periodo_contradicho = _periodo_con_el_texto(intento.recibo, texto)
     reconciliacion = verificar_recibo(recibo, tolerancias)
     cifras = verificar_citas(recibo, texto)
     textos = verificar_unidades_y_monedas(recibo, texto)
@@ -252,6 +272,10 @@ def _armar_resultado(
             f"El modelo devolvió campos que el esquema no define y se ignoraron: {', '.join(intento.campos_ajenos)}."
         )
     veredicto = reconciliacion.veredicto
+    if aviso_periodo:
+        avisos.append(aviso_periodo)
+        if periodo_contradicho:
+            veredicto = "con_discrepancias"
     if cifras:
         rutas = ", ".join(c.ruta for c in cifras)
         avisos.append(

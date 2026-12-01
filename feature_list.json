@@ -13,7 +13,8 @@
       "titulo": "Carga y limpieza: duplicados del mismo minuto y falsos ceros (dato perdido codificado como cero)",
       "prueba": [
         "tests/test_carga.py",
-        "tests/test_carga_validaciones.py"
+        "tests/test_carga_validaciones.py",
+        "tests/test_carga_plausibilidad.py"
       ]
     },
     {
@@ -31,7 +32,8 @@
       "prueba": [
         "tests/test_calidad.py",
         "tests/test_calidad_diaria.py",
-        "tests/test_calidad_robustez.py"
+        "tests/test_calidad_robustez.py",
+        "tests/test_calidad_auditoria.py"
       ]
     },
     {
@@ -75,13 +77,28 @@
         "tests/test_anomalias_conjunto.py",
         "tests/test_anomalias_revision.py",
         "tests/test_anomalias_sintetico.py",
-        "tests/test_emparejar.py"
+        "tests/test_emparejar.py",
+        "tests/test_anomalias_utiles.py"
       ]
     },
     {
       "id": "F09",
-      "titulo": "Lectura del unifilar: cuadros de alimentadores desde DXF y cruce con las mediciones",
-      "prueba": null
+      "titulo": "Lectura del unifilar en DXF: cuadros de alimentadores sin coordenadas fijas, inventario (kVA, bancos, TC), cruce con las mediciones y herramienta topologia_del_local",
+      "prueba": [
+        "tests/test_unifilar_texto.py",
+        "tests/test_unifilar_inventario.py",
+        "tests/test_unifilar_cruce.py",
+        "tests/test_unifilar_cuadros.py",
+        "tests/test_unifilar_topologia.py",
+        "tests/test_unifilar_dxf.py",
+        "tests/test_agente_unifilar.py",
+        "tests/test_web_unifilar.py",
+        "tests/test_ejemplo_unifilar.py",
+        "tests/test_unifilar_cuadros_revisiones.py",
+        "tests/test_unifilar_cruce_revisiones.py",
+        "tests/test_unifilar_cruce_desempate.py",
+        "tests/test_agente_unifilar_revisiones.py"
+      ]
     },
     {
       "id": "F10",
@@ -100,19 +117,22 @@
         "tests/test_agente_verificador.py",
         "tests/test_agente_verificador_alcance.py",
         "tests/test_agente_verificador_robustez.py",
-        "tests/test_agente_verificador_seguridad.py"
+        "tests/test_agente_verificador_seguridad.py",
+        "tests/test_agente_verificador_salida_real.py",
+        "tests/test_agente_verificador_revisiones.py"
       ]
     },
     {
       "id": "F11",
-      "titulo": "Interfaz web con panel de Evidencia",
+      "titulo": "Interfaz web con panel de Evidencia (el panel real se sirve: test_web_estaticos_reales)",
       "prueba": [
         "tests/test_web_aplicacion.py",
         "tests/test_web_configuracion.py",
         "tests/test_web_endurecimiento.py",
         "tests/test_web_main.py",
         "tests/test_web_servidor.py",
-        "tests/test_web_trabajos.py"
+        "tests/test_web_trabajos.py",
+        "tests/test_web_estaticos_reales.py"
       ]
     },
     {
@@ -120,7 +140,8 @@
       "titulo": "Conciliación contra la factura: estimar un factor de escala por medidor (total = suma de factor x medidor) y declarar la causa probable",
       "prueba": [
         "tests/test_conciliacion.py",
-        "tests/test_conciliacion_robustez.py"
+        "tests/test_conciliacion_robustez.py",
+        "tests/test_agente_conciliacion_diferencia.py"
       ]
     },
     {
@@ -161,6 +182,33 @@
       "id": "F15",
       "titulo": "Unifilar genérico: extraer tablas y jerarquía de DWG, DXF, PDF o imagen, con modelo de visión de respaldo y degradación a «no determinable»",
       "prueba": null
+    },
+    {
+      "id": "F17",
+      "titulo": "Demostración pública grabada: casete de respuestas del modelo, claves estables y guardas del dominio público",
+      "prueba": [
+        "tests/test_agente_casete.py",
+        "tests/test_agente_casete_robustez.py",
+        "tests/test_demo_grabacion.py",
+        "tests/test_web_dominio_publico.py"
+      ]
+    },
+    {
+      "id": "F18",
+      "titulo": "Modo sin mediciones: solo recibos (PDF o JSON) y plano. Análisis mensual (+30 % sobre el mes anterior, precio de la energía, reactiva, recibos que no cuadran), contraste con la carga del plano y acciones valoradas con los importes de los propios recibos",
+      "prueba": [
+        "tests/test_recibos_mensual.py",
+        "tests/test_recibos_hallazgos.py",
+        "tests/test_unifilar_carga.py",
+        "tests/test_sintetico_recibos.py",
+        "tests/test_recibos_archivo.py",
+        "tests/test_agente_recibos.py",
+        "tests/test_web_recibos.py",
+        "tests/test_recibos_periodo.py",
+        "tests/test_recibos_revision_calidad.py",
+        "tests/test_recibos_seguridad.py",
+        "tests/test_recibos_lectura_dudosa.py"
+      ]
     }
   ]
 }

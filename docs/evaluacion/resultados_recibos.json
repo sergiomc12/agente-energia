@@ -1,0 +1,49 @@
+{
+  "metodo": "recibos sintéticos con verdad conocida; solo herramientas deterministas, sin modelo de lenguaje",
+  "criterio_de_anomalia": "energía diaria más de 30 % sobre el mes anterior (el criterio de referencia del reto)",
+  "deteccion_con_todo_inyectado": {
+    "corridas": 200,
+    "eventos_inyectados": 800,
+    "encontrados": 800,
+    "hallazgos_falsos": 0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "recall_por_tipo": {
+      "consumo_mensual_atipico": 1.0,
+      "exceso_reactiva": 1.0,
+      "precio_energia_atipico": 1.0,
+      "recibo_no_cuadra": 1.0
+    }
+  },
+  "recibos_normales": {
+    "corridas": 200,
+    "meses_por_corrida": 12,
+    "hallazgos_falsos": 0
+  },
+  "sensibilidad_al_tamano_del_salto": [
+    {
+      "aumento_pct": 20,
+      "detectado_pct": 0.0
+    },
+    {
+      "aumento_pct": 25,
+      "detectado_pct": 7.0
+    },
+    {
+      "aumento_pct": 35,
+      "detectado_pct": 95.0
+    },
+    {
+      "aumento_pct": 45,
+      "detectado_pct": 100.0
+    },
+    {
+      "aumento_pct": 60,
+      "detectado_pct": 100.0
+    },
+    {
+      "aumento_pct": 80,
+      "detectado_pct": 100.0
+    }
+  ]
+}

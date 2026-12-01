@@ -4,9 +4,9 @@ Agente de IA que analiza el consumo eléctrico de locales comerciales y explica,
 
 ## La idea
 
-Un modelo de lenguaje **nunca calcula cifras**. Llama a herramientas deterministas y probadas (energía y demanda, hora punta, calidad de los datos, anomalías, energía reactiva, ahorro en soles, conciliación con la factura, lectura de recibos) y redacta con lo que ellas devuelven. Dos controles en código, que no dependen del prompt, vigilan lo que escribe:
+Un modelo de lenguaje **nunca calcula cifras**. Llama a herramientas deterministas y probadas (energía y demanda, hora punta, calidad de los datos, anomalías, energía reactiva, ahorro en soles, conciliación con la factura, lectura del plano unifilar en DXF) y redacta con lo que ellas devuelven. Un control en código, que no depende del prompt, y un revisor con contexto limpio vigilan lo que escribe:
 
-1. **Verificador de cifras.** Cada cifra con unidad del informe debe rastrearse hasta un campo de una herramienta, con la misma unidad y el mismo valor al redondearlo como se escribió. Si el informe dice «al año» junto a una cifra, la fuente tiene que ser anual: un monto del periodo no pasa por anual. Todo hallazgo grave debe aparecer nombrado. Lo que no se puede respaldar se marca en rojo y el informe queda «con reparos» en lugar de aprobarse.
+1. **Verificador de cifras.** Cada cifra con unidad del informe debe rastrearse hasta un campo de una herramienta, con la misma unidad y el mismo valor al redondearlo como se escribió. Si el informe dice «al año», «al mes» o «en el evento» junto a una cifra, la fuente tiene que tener ese alcance: el total de un evento no pasa por anual (si el mismo valor figura en un campo con otro alcance, ese campo manda aunque la cifra aparezca también dentro de una frase). Todo hallazgo grave debe aparecer nombrado. Lo que no se puede respaldar se marca en rojo y el informe queda «con reparos» en lugar de aprobarse.
 2. **Revisor independiente.** Otro prompt, con contexto limpio, puntúa el informe contra la evidencia. Su aprobación nunca pasa por encima del verificador.
 
 En la interfaz, cada cifra del informe se subraya y enlaza con el paso de la herramienta que la respalda (panel de **Evidencia**).
@@ -27,16 +27,18 @@ Locales sintéticos con anomalías inyectadas de verdad conocida que ningún sis
 | Modelo solo, sin herramientas | 6 | 54,5 % | 75,0 % | 15 | n/a |
 | **Agente con herramientas** | 18 | **100 %** | 94,4 % | **0** | **100 %** |
 
+(Línea base y agente son de la tanda 5; el modelo solo, de la tanda 4: corridas distintas sobre los mismos 6 locales. «Cifras con respaldo» se mide sobre el informe final, tras la ronda de corrección que permite el flujo.)
+
 Lo que esto dice, sin adornos: **el agente no inventa**. En 36 corridas repartidas en tres tandas no dio un solo hallazgo falso, mientras que el modelo solo inventó 15 en 6. Lo que no dice: el agente comparte herramientas con la línea base, así que no «detecta más» que ella; añade la explicación y la verificación de cada cifra. Su recall depende además de que el modelo deje la lista final (en una de 18 corridas no la dejó). Son 6 locales: las diferencias de pocos puntos no son concluyentes. Tandas completas, protocolo y reservas en [docs/evaluacion](docs/evaluacion/README.md).
 
 ## Estado
 
-`feature_list.json` declara cada funcionalidad y `scripts/verificar.py` dice cuáles tienen una prueba que pasa. Hoy hay **14 de 16 verificadas**: carga y limpieza, energía y hora punta, calidad, conciliación con la factura, inferencia de unidades y cadencia, esquemas de CSV de otros locales, anomalías, reactiva y ahorro, lectura de recibos, el agente con verificador y revisor, la interfaz y el arnés de evaluación. Pendiente: lectura del unifilar (F09, F15). Cobertura de pruebas: 99 %.
+`feature_list.json` declara cada funcionalidad y `scripts/verificar.py` dice cuáles tienen una prueba que pasa. Hoy hay **17 de 18 verificadas**: carga y limpieza, energía y hora punta, calidad, conciliación con la factura, inferencia de unidades y cadencia, esquemas de CSV de otros locales, anomalías, reactiva y ahorro, lectura de recibos, lectura del unifilar en DXF, el agente con verificador y revisor, la interfaz, el arnés de evaluación y la demostración grabada y el **modo sin mediciones** (solo recibos y plano). Pendiente: el unifilar genérico con respaldo de visión para planos en imagen o PDF (F15). Dos límites que conviene saber: con un CSV, la tarifa y las facturas se escriben en la configuración (los recibos alimentan solo el modo sin mediciones), y el plano se lee solo si es un DXF con cuadros de alimentadores.
 
 ## Uso
 
 ```powershell
-python -m pip install -e ".[dev,recibos]"      # Python 3.11; pandas se fija por debajo de la 3 (ver AGENTS.md, «Entorno»)
+python -m pip install -e ".[dev,recibos,unifilar]"  # Python 3.11; pandas se fija por debajo de la 3 (ver AGENTS.md, «Entorno»)
 python scripts/verificar.py --calidad          # estado de las funcionalidades + estilo + cobertura
 python -m agente_energia.web --demo            # interfaz con datos sintéticos y una tarifa de ejemplo
 python -m agente_energia.evaluacion            # línea base, LLM solo y agente contra anomalías de verdad conocida
@@ -61,7 +63,21 @@ $env:AGENTE_LLM_MODELO = "Qwen/Qwen3.5-9B"
 $env:AGENTE_REVISOR_MODELO = "otro-modelo"
 ```
 
-Con tus propios datos: `python -m agente_energia.web --csv local.csv --config local.json`. El JSON de configuración admite `jerarquia` (medidor padre → hijos), `tarifa`, `facturas_kwh` con `puntos_de_entrada`, `capacidad_kvar` del banco, `punto_facturacion`, `horario_cerrado`, `feriados` y `lectura` (separador, decimal, `dayfirst`, mapeo de columnas).
+Con tus propios datos: `python -m agente_energia.web --csv local.csv --config local.json`. El único insumo imprescindible es el CSV de mediciones; todo lo demás es opcional y, si falta, se apagan las herramientas que lo necesitan y el informe lo dice (sin tarifa no hay soles y las acciones salen ordenadas por gravedad). El JSON de configuración admite `jerarquia` (medidor padre → hijos), `tarifa`, `facturas_kwh` con `puntos_de_entrada`, `capacidad_kvar` del banco, `punto_facturacion`, `horario_cerrado`, `feriados`, `lectura` (separador, decimal, `dayfirst`, mapeo de columnas) y `unifilar` (ruta del plano).
+
+**Plano unifilar:** `--unifilar plano.dxf` (o la clave `unifilar`). Un DWG se convierte antes (por ejemplo `dwg2dxf -y -o plano.dxf plano.dwg`, de LibreDWG; no se incluye en el repo por su licencia). El lector reconoce los **cuadros de alimentadores** (tablas con una columna por tablero) por sus etiquetas de fila, sin depender de dónde estén dibujados, y el inventario que el plano escribe (kVA, bancos de condensadores, relaciones de TC). Con eso cruza los nombres del plano con los puntos de medición y deriva la jerarquía de medidores y la potencia instalada de cada tablero; la herramienta `topologia_del_local` informa además el factor de demanda de cada uno (demanda máxima medida frente a la carga conectada del plano). Lo que el usuario escribe en la configuración manda sobre el plano. Límites: solo DXF; solo tablas con las etiquetas en la columna izquierda; las conexiones por cable entre tableros no se leen (si un tablero cuelga de otro por una transferencia, hay que decirlo en `jerarquia`); y las potencias de un plano son de diseño y orientativas. Para probarlo sin datos de nadie: `python scripts/generar_ejemplo_unifilar.py salidas/ejemplo` escribe un CSV y un plano sintéticos y dice cómo arrancar.
+
+### Sin CSV: solo recibos (y el plano)
+
+Si el local solo tiene recibos, el agente igual funciona, con otra fuente y lo dice:
+
+```powershell
+python -m agente_energia.web --demo-recibos                                   # 8 recibos y un plano sintéticos
+python -m agente_energia.web --recibos recibos.json --unifilar plano.dxf      # recibos ya estructurados
+python -m agente_energia.web --recibos carpeta_de_pdf --unifilar plano.dxf    # el modelo lee los PDF y el código los comprueba
+```
+
+Sin mediciones propias **no hay** picos por hora, consumo fuera de horario ni contador congelado: el consumo sale del recibo del proveedor y el informe lo declara. Lo que sí se puede decir con un recibo por mes: qué mes se disparó (más de 30 % sobre el mes anterior, el criterio de referencia del reto), si el precio de la energía saltó y cuánto se pagó de más, el exceso de reactiva que se repite (y si el plano ya muestra un banco que debería compensarlo), qué recibo no cuadra aritméticamente (un posible error de facturación para reclamar) y, con el plano, si lo facturado cabe en su carga. El ahorro se valora **con lo que cobraron los propios recibos**, en la moneda de cada uno y sin convertir entre soles y dólares. En recibos sintéticos con una anomalía de cada tipo (800 eventos en 200 corridas): precisión 100 %, recall 100 % y ninguna falsa alarma en 200 locales normales; `python scripts/evaluar_recibos.py` lo reproduce y [docs/evaluacion](docs/evaluacion/README.md) explica sus reservas (el generador y las reglas comparten criterio, y el ruido sintético es bajo).
 
 ## Privacidad
 
@@ -69,6 +85,6 @@ Los datos del local no salen de la máquina salvo hacia el servidor de modelo qu
 
 ## Cómo se prueba
 
-Pruebas primero, cobertura de al menos 80 % (hoy 99 %). Los errores llevan siempre `ERROR` (qué pasó), `WHY` (por qué importa) y `FIX` (qué hacer). Hubo revisiones independientes de calidad y de seguridad del agente, la interfaz y la demostración pública, además de `gitleaks`, `bandit` y `pip-audit`; sus hallazgos verificados se corrigieron con prueba y todo está en [docs/SEGURIDAD.md](docs/SEGURIDAD.md), incluido lo que no se corrigió. Los defectos que encontró la propia ejecución con el modelo real (una cifra anual que era del periodo, una acción que el modelo no veía por un recorte) quedaron cubiertos por pruebas.
+Pruebas primero, cobertura de al menos 80 %. Los errores llevan siempre `ERROR` (qué pasó), `WHY` (por qué importa) y `FIX` (qué hacer). Hubo revisiones independientes de calidad y de seguridad del agente, la interfaz y la demostración pública, además de `gitleaks`, `bandit` y `pip-audit`; sus hallazgos verificados se corrigieron con prueba salvo dos que quedan documentados, y todo está en [docs/SEGURIDAD.md](docs/SEGURIDAD.md). Los defectos que encontró la propia ejecución con el modelo real (una cifra anual que era del periodo, una acción que el modelo no veía por un recorte) quedaron cubiertos por pruebas.
 
 Ver [AGENTS.md](AGENTS.md) para las convenciones, la estructura y lo que el agente garantiza y no garantiza.

@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
 import pandas as pd
 
 from agente_energia.agente.contexto import ContextoLocal
+from agente_energia.agente.contexto_recibos import ContextoRecibos
 from agente_energia.errores import ErrorDatos
 from agente_energia.modelos import Hallazgo
 
@@ -20,7 +21,7 @@ def num(valor, decimales: int = 1):
     return round(float(valor), decimales)
 
 
-def en_cache(contexto: ContextoLocal, clave: str, calcular: Callable[[], object]):
+def en_cache(contexto: "ContextoLocal | ContextoRecibos", clave: str, calcular: Callable[[], object]):
     if clave not in contexto.cache:
         contexto.cache[clave] = calcular()
     return contexto.cache[clave]

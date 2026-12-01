@@ -1,7 +1,8 @@
 # Evaluación: agente con herramientas frente al modelo solo y a una línea base
 
 Todo lo de esta carpeta sale de `python -m agente_energia.evaluacion`: locales **sintéticos** con anomalías inyectadas
-de verdad conocida que ningún sistema ve. Los archivos `*.json` son los resultados tal cual los escribió el arnés.
+de verdad conocida que ningún sistema ve. Los archivos `tanda_*.json` y `comprobacion_*.json` son los resultados tal
+cual los escribió el arnés. `resultados_final.json` **no**: es un montaje (ver la nota bajo la tabla principal).
 
 ## Resultado principal
 
@@ -11,6 +12,11 @@ de verdad conocida que ningún sistema ve. Los archivos `*.json` son los resulta
 | Modelo solo, sin herramientas | 6 | 54,5 % | 75,0 % | 63,2 % | 15 | 560,19 s | 51.958 | n/a | n/a |
 | Agente con herramientas | 18 | 100,0 % | 94,4 % | 97,1 % | 0 | 86,31 s | 18.123 | 88,9 % | 100,0 % |
 
+- **De dónde sale cada fila:** la línea base y el agente son de la **tanda 5** (18 corridas, 3 repeticiones por local)
+  y el modelo solo es de la **tanda 4** (6 corridas, 1 repetición). Son corridas distintas sobre los mismos 6 locales,
+  reunidas en `resultados_final.json`; el modelo solo no se repitió 3 veces porque cada repetición tarda ~9 minutos.
+- **Cifras respaldadas:** se mide sobre el informe final, **después de la ronda de corrección** que el flujo permite
+  (una como máximo); la tasa del primer borrador no se registró.
 - **6 locales** (3 sedes × 2 semillas) de 14 días, con 4 tipos de anomalía inyectada: consumo fuera de horario,
   pico en hora punta, contador congelado y lectura imposible (4 anomalías por local).
 - **Modelo:** Qwen3.5-9B servido en local (`transformers serve`), el mismo para el agente, el modelo solo y el
@@ -39,7 +45,13 @@ de verdad conocida que ningún sistema ve. Los archivos `*.json` son los resulta
 5. **El tope de tokens importa.** El modelo local escribe su razonamiento dentro de la respuesta y deja la lista al final:
    con 3 000 tokens se cortaron 4 de 12 respuestas del modelo solo, y eso lo castigaba por el tope y no por su razonamiento.
 
-## Todas las tandas, también las que no favorecen
+## Tandas 3 a 5, también las que no favorecen
+
+Hubo dos tandas anteriores que **no se publican** porque medían un defecto del arnés y no al sistema: la primera dio
+0 aciertos de 48 al modelo solo porque la tabla no traía el año de cada fila (el modelo fechaba en 2024 o 2025 y el
+emparejador lo descartaba); la segunda usó un tope de 1 500 tokens que cortó 10 de 48 respuestas del modelo solo y 1 de
+12 del agente. Se corrigieron los dos defectos (la tabla lleva el año; el tope es de 8 000) y no se conservaron sus
+JSON, así que esas cifras no se pueden reproducir desde el repo.
 
 | Sistema | Corridas | Precisión | Recall | F1 | Hallazgos inventados | Tiempo medio | Tokens de entrada | Informes aprobados | Cifras respaldadas |
 |---|---|---|---|---|---|---|---|---|---|
@@ -51,8 +63,9 @@ de verdad conocida que ningún sistema ve. Los archivos `*.json` son los resulta
 | Dos locales del modelo solo repetidos con 8 000 | 2 | 66,7 % | 75,0 % | 70,6 % | 3 | 596,98 s | 51.960 | n/a | n/a |
 
 La tanda 4 dejó al agente en 66,7 % de recall porque en 2 de sus 6 corridas faltó la lista JSON;
-la tanda 3 lo dejó en 100,0 %. Se publican las tres porque son el mismo experimento con otra suerte
-del modelo, no tres experimentos distintos.
+la tanda 3 lo dejó en 100,0 %. Las tres tandas comparten locales, detectores y modelo; difieren en el tope de tokens
+(la 3 usó 3 000; la 4 y la 5, 8 000) y en las repeticiones (2, 1 y 3 por local): no son réplicas idénticas, y por eso
+se publican las tres.
 
 ## Detalle por tipo de anomalía (tanda 5, agente)
 
@@ -81,3 +94,21 @@ python -m agente_energia.evaluacion --repeticiones 3 --repeticiones-modelo-solo 
 
 Escribe `resultados.json` y `tabla.md`. `--repeticiones-modelo-solo 0` omite el sistema más lento. En `resultados.json`,
 `muestras_invalidas` guarda el final de las respuestas sin lista legible, para ver qué escribió el modelo.
+
+## Modo sin mediciones (solo recibos): qué se midió y qué no
+
+`python scripts/evaluar_recibos.py` (sin modelo de lenguaje) escribe `resultados_recibos.json`. Mide lo que encuentran las reglas
+deterministas sobre recibos sintéticos con verdad conocida, no lo que redacta el modelo:
+
+| Qué se probó | Resultado |
+|---|---|
+| Cuatro anomalías inyectadas (consumo +45 %, precio x2,5, recibo que no cuadra, reactiva sostenida), 200 corridas | 800 de 800 encontradas, 0 falsas: precisión 100 %, recall 100 % |
+| Recibos normales (200 locales de 12 meses, energía en soles y en dólares) | 0 falsas alarmas |
+| Sensibilidad al tamaño del salto de consumo | +20 % → 0 %; +25 % → 7 %; +35 % → 95 %; +45 % o más → 100 % |
+
+Léelo con estas reservas: **(1)** las reglas y el generador comparten el criterio (el de la organización: más de 30 % sobre el mes
+anterior), así que esto prueba que el código hace lo que dice, no que ese criterio sea el mejor; **(2)** el ruido normal del
+generador es de ±3 % por mes y un local real varía más, de modo que con datos reales habrá más avisos de los que importan (el
+umbral es configurable en `recibos/hallazgos.py`); **(3)** no hay una tanda con el modelo de lenguaje en este modo comparable a
+las 18 corridas del modo con mediciones: lo que sí está probado es que el verificador de cifras acepta lo que sale de estas
+herramientas y rechaza lo inventado o con otro alcance (`tests/test_agente_recibos.py`, `tests/test_web_recibos.py`).
