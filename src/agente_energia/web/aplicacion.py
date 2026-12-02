@@ -31,7 +31,7 @@ PREGUNTAS_SUGERIDAS = (
 )
 PREGUNTAS_SUGERIDAS_RECIBOS = (
     "¿Dónde puedo ahorrar más con lo que dicen mis recibos?",
-    "¿Hay algún mes con un consumo o un precio fuera de lo normal?",
+    "¿En qué meses se disparó el consumo o el precio de la energía?",
     "¿Cuánto pago de más por energía reactiva y cómo lo evito?",
     "¿Algún recibo trae un error que deba reclamar al proveedor?",
 )

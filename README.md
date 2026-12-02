@@ -50,6 +50,12 @@ python -m agente_energia.evaluacion            # línea base, LLM solo y agente 
 python -m agente_energia.web --demo --repetir demo/grabacion.json
 ```
 
+El modo sin mediciones (solo recibos y plano sintéticos) tiene su propia grabación, con las cuatro preguntas sugeridas de ese modo:
+
+```powershell
+python -m agente_energia.web --demo-recibos --repetir demo/grabacion_recibos.json
+```
+
 (Para publicar la demostración detrás de un proxy con HTTPS: `--dominio-publico`, que solo se admite con `--demo --repetir` y una grabación hecha con datos sintéticos; ver [docs/DESPLIEGUE.md](docs/DESPLIEGUE.md).)
 
 `demo/grabacion.json` guarda lo que respondió **de verdad** Qwen3.5-9B a las tres preguntas sugeridas de la interfaz (se grabó con `--grabar`). Al reproducirlo, las herramientas y el verificador de cifras corren en vivo sobre los datos sintéticos: si una cifra grabada ya no tuviera respaldo, se marcaría igual. Una pregunta que no está grabada da un mensaje claro y no inventa una respuesta. Con `--retardo-demo 1.5` imita el ritmo de un modelo.
