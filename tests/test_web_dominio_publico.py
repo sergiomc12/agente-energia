@@ -347,3 +347,10 @@ def test_el_arranque_pasa_el_dominio_publico_a_la_aplicacion(monkeypatch, tmp_pa
     monkeypatch.setattr(arranque, "construir_aplicacion", construir)
     assert arranque.main(["--demo", "--repetir", _grabacion(tmp_path), "--dominio-publico", DOMINIO.upper()]) == 0
     assert visto["dominio_publico"] == DOMINIO
+
+
+def test_un_dominio_publico_no_admite_conversacion(tmp_path):
+    with pytest.raises(ErrorDatos, match="FIX"):
+        construir_aplicacion(
+            _contexto_pequeno(), _reproductor(tmp_path), None, "m", puerto=0, dominio_publico=DOMINIO, conversacion=True
+        )

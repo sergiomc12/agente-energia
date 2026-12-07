@@ -13,9 +13,19 @@ En la interfaz, cada cifra del informe se subraya y enlaza con el paso de la her
 
 > **Qué no garantiza.** Que una cifra exista en la evidencia no prueba que la frase diga algo correcto: el modelo puede atar una cifra real a la magnitud equivocada. Se vigilan el año, el mes y el evento; no todas las confusiones. Por eso las frases de ahorro las escribe el código y el modelo solo las copia.
 
-**Pruébalo ahora, sin instalar nada ni tener GPU:** <https://energia.racinghorse.net> (demostración con datos sintéticos; reproduce respuestas grabadas del modelo mientras las herramientas y el verificador corren en vivo; ver [docs/DESPLIEGUE.md](docs/DESPLIEGUE.md)).
+**Pruébalo ahora, sin instalar nada ni tener GPU**, con datos sintéticos (reproduce respuestas grabadas del modelo mientras las herramientas y el verificador corren en vivo; ver [docs/DESPLIEGUE.md](docs/DESPLIEGUE.md)):
+
+- <https://energia.racinghorse.net>: el local con mediciones (CSV) y su tarifa.
+- <https://energia.racinghorse.net/recibos>: el **modo sin mediciones**, con solo recibos y plano. Para volver al anterior: <https://energia.racinghorse.net/csv>.
 
 **Entrega del hackathon:** [video demo de 54 s](docs/Video_HACKCIS_2026.mp4) (con [subtítulos](docs/Video_HACKCIS_2026.srt) y [guion](docs/guion_del_video.md)) y [láminas en PDF](docs/Laminas_HACKCIS_2026.pdf). Todo con datos sintéticos.
+
+## Qué se le puede preguntar
+
+Con un modelo en marcha, cualquier cosa sobre el consumo del local, y la conversación continúa («¿y en junio?», «¿qué
+tablero lo explica?»): comparar meses, detectar anomalías, proyectar el mes siguiente, identificar los medidores
+principales y qué cuelga de cada uno según el unifilar, y qué hacer para ahorrar. Los datos viven en una base local,
+no en el CSV. Tecnologías y despliegue: [docs/TECNOLOGIAS.md](docs/TECNOLOGIAS.md).
 
 ## Cómo sabemos que funciona
 
@@ -33,7 +43,7 @@ Lo que esto dice, sin adornos: **el agente no inventa**. En 36 corridas repartid
 
 ## Estado
 
-`feature_list.json` declara cada funcionalidad y `scripts/verificar.py` dice cuáles tienen una prueba que pasa. Hoy hay **17 de 18 verificadas**: carga y limpieza, energía y hora punta, calidad, conciliación con la factura, inferencia de unidades y cadencia, esquemas de CSV de otros locales, anomalías, reactiva y ahorro, lectura de recibos, lectura del unifilar en DXF, el agente con verificador y revisor, la interfaz, el arnés de evaluación y la demostración grabada y el **modo sin mediciones** (solo recibos y plano). Pendiente: el unifilar genérico con respaldo de visión para planos en imagen o PDF (F15). Dos límites que conviene saber: con un CSV, la tarifa y las facturas se escriben en la configuración (los recibos alimentan solo el modo sin mediciones), y el plano se lee solo si es un DXF con cuadros de alimentadores.
+`feature_list.json` declara cada funcionalidad y `scripts/verificar.py` dice cuáles tienen una prueba que pasa. Hoy hay **20 de 21 verificadas**: carga y limpieza, energía y hora punta, calidad, conciliación con la factura, inferencia de unidades y cadencia, esquemas de CSV de otros locales, anomalías, reactiva y ahorro, lectura de recibos, lectura del unifilar en DXF, el agente con verificador y revisor, la interfaz, el arnés de evaluación y la demostración grabada y el **modo sin mediciones** (solo recibos y plano). Pendiente: el unifilar genérico con respaldo de visión para planos en imagen o PDF (F15). Dos límites que conviene saber: con un CSV, la tarifa y las facturas se escriben en la configuración (los recibos alimentan solo el modo sin mediciones), y el plano se lee solo si es un DXF con cuadros de alimentadores.
 
 ## Uso
 
@@ -56,7 +66,7 @@ El modo sin mediciones (solo recibos y plano sintéticos) tiene su propia grabac
 python -m agente_energia.web --demo-recibos --repetir demo/grabacion_recibos.json
 ```
 
-(Para publicar la demostración detrás de un proxy con HTTPS: `--dominio-publico`, que solo se admite con `--demo --repetir` y una grabación hecha con datos sintéticos; ver [docs/DESPLIEGUE.md](docs/DESPLIEGUE.md).)
+(Para publicar la demostración detrás de un proxy con HTTPS: `--dominio-publico`, que solo se admite con `--demo` o `--demo-recibos`, junto a `--repetir` y una grabación hecha con datos sintéticos. La demostración pública corre así los dos modos en un mismo dominio; ver [docs/DESPLIEGUE.md](docs/DESPLIEGUE.md).)
 
 `demo/grabacion.json` guarda lo que respondió **de verdad** Qwen3.5-9B a las tres preguntas sugeridas de la interfaz (se grabó con `--grabar`). Al reproducirlo, las herramientas y el verificador de cifras corren en vivo sobre los datos sintéticos: si una cifra grabada ya no tuviera respaldo, se marcaría igual. Una pregunta que no está grabada da un mensaje claro y no inventa una respuesta. Con `--retardo-demo 1.5` imita el ritmo de un modelo.
 
@@ -69,7 +79,15 @@ $env:AGENTE_LLM_MODELO = "Qwen/Qwen3.5-9B"
 $env:AGENTE_REVISOR_MODELO = "otro-modelo"
 ```
 
-Con tus propios datos: `python -m agente_energia.web --csv local.csv --config local.json`. El único insumo imprescindible es el CSV de mediciones; todo lo demás es opcional y, si falta, se apagan las herramientas que lo necesitan y el informe lo dice (sin tarifa no hay soles y las acciones salen ordenadas por gravedad). El JSON de configuración admite `jerarquia` (medidor padre → hijos), `tarifa`, `facturas_kwh` con `puntos_de_entrada`, `capacidad_kvar` del banco, `punto_facturacion`, `horario_cerrado`, `feriados`, `lectura` (separador, decimal, `dayfirst`, mapeo de columnas) y `unifilar` (ruta del plano).
+Con tus propios datos, primero se guardan en la base del local y la interfaz lee de ella:
+
+```powershell
+python -m pip install -e ".[bd]"
+python -m agente_energia.base_local ingerir --bd local.duckdb --csv local.csv --config local.json --plano plano.dxf
+python -m agente_energia.web --bd local.duckdb     # preguntas libres; --informe para el informe completo
+```
+
+También sin base: `python -m agente_energia.web --csv local.csv --config local.json`. El único insumo imprescindible es el CSV de mediciones; todo lo demás es opcional y, si falta, se apagan las herramientas que lo necesitan y el informe lo dice (sin tarifa no hay soles y las acciones salen ordenadas por gravedad). El JSON de configuración admite `jerarquia` (medidor padre → hijos), `tarifa`, `facturas_kwh` con `puntos_de_entrada`, `capacidad_kvar` del banco, `punto_facturacion`, `horario_cerrado`, `feriados`, `lectura` (separador, decimal, `dayfirst`, mapeo de columnas) y `unifilar` (ruta del plano).
 
 **Plano unifilar:** `--unifilar plano.dxf` (o la clave `unifilar`). Un DWG se convierte antes (por ejemplo `dwg2dxf -y -o plano.dxf plano.dwg`, de LibreDWG; no se incluye en el repo por su licencia). El lector reconoce los **cuadros de alimentadores** (tablas con una columna por tablero) por sus etiquetas de fila, sin depender de dónde estén dibujados, y el inventario que el plano escribe (kVA, bancos de condensadores, relaciones de TC). Con eso cruza los nombres del plano con los puntos de medición y deriva la jerarquía de medidores y la potencia instalada de cada tablero; la herramienta `topologia_del_local` informa además el factor de demanda de cada uno (demanda máxima medida frente a la carga conectada del plano). Lo que el usuario escribe en la configuración manda sobre el plano. Límites: solo DXF; solo tablas con las etiquetas en la columna izquierda; las conexiones por cable entre tableros no se leen (si un tablero cuelga de otro por una transferencia, hay que decirlo en `jerarquia`); y las potencias de un plano son de diseño y orientativas. Para probarlo sin datos de nadie: `python scripts/generar_ejemplo_unifilar.py salidas/ejemplo` escribe un CSV y un plano sintéticos y dice cómo arrancar.
 

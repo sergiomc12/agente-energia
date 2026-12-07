@@ -6,8 +6,9 @@ es un factor de demanda, normalmente bastante menor que 1 sin que haya nada sobr
 del plano ya pasó por `nombre_seguro`; aquí además se acota el tamaño.
 """
 
+from agente_energia.agente.catalogo_comparacion import medidores_principales
 from agente_energia.agente.contexto import ContextoLocal
-from agente_energia.agente.salidas import en_cache, num, una_linea
+from agente_energia.agente.salidas import en_cache, num, raices_de, una_linea
 from agente_energia.errores import ErrorDatos
 from agente_energia.herramientas.energia import demanda_maxima
 from agente_energia.unifilar.texto import nombre_seguro
@@ -65,6 +66,35 @@ def _sin_pareja_en_el_plano(contexto: ContextoLocal) -> list[str]:
     return list(dict.fromkeys([*sin_punto, *generales]))[:MAX_NOMBRES]
 
 
+def _en_frase(nombres: list[str]) -> str:
+    """«A», «B» y «C», acotado a MAX_NOMBRES."""
+    citados = [f"«{una_linea(n, LARGO_DE_NOMBRE_DE_PUNTO)}»" for n in nombres[:MAX_NOMBRES]]
+    if len(nombres) > MAX_NOMBRES:
+        return f"{', '.join(citados)} y {len(nombres) - MAX_NOMBRES} más"
+    return citados[0] if len(citados) == 1 else f"{', '.join(citados[:-1])} y {citados[-1]}"
+
+
+def _puntos_principales(contexto: ContextoLocal) -> tuple[list[str], str]:
+    """(medidores principales, frase que los explica). La escribe el código: dejarle al modelo deducirlos de la tabla
+    de tableros daba una respuesta distinta cada vez."""
+    jerarquia = contexto.jerarquia
+    if not contexto.puntos_de_entrada and not raices_de(jerarquia):
+        return [], (
+            "Con este plano no se puede saber qué medidor cuelga de cuál, así que no se señalan puntos principales."
+        )
+    principales, _ = medidores_principales(contexto)
+    frases = [f"Puntos de medición principales (no cuelgan de ningún otro): {_en_frase(principales)}."]
+    frases += [f"Bajo «{una_linea(p, LARGO_DE_NOMBRE_DE_PUNTO)}»: {_en_frase(list(h))}." for p, h in jerarquia.items()]
+    ubicados = {*principales, *(hijo for hijos in jerarquia.values() for hijo in hijos)}
+    sueltos = [p for p in contexto.puntos if p not in ubicados]
+    if sueltos:
+        frases.append(
+            "Sin ubicación en la jerarquía (no se sabe de qué general cuelgan o si son entradas aparte): "
+            f"{_en_frase(sueltos)}."
+        )
+    return principales, " ".join(frases)
+
+
 def topologia_del_local(contexto: ContextoLocal) -> dict:
     topologia, cruce = contexto.topologia, contexto.cruce_unifilar
     if topologia is None or cruce is None:
@@ -84,17 +114,16 @@ def topologia_del_local(contexto: ContextoLocal) -> dict:
             f"potencia del plano parece mal (o sus unidades) y no se muestra: {', '.join(dudosos)}."
         )
     inventario = topologia.inventario
+    principales, frase = _puntos_principales(contexto)
     return {
         "origen": nombre_seguro(topologia.origen) or "plano",
         "estado": topologia.estado,
+        "medidores_principales": [una_linea(p, LARGO_DE_NOMBRE_DE_PUNTO) for p in principales],
+        "puntos_principales": frase,
         "total_tableros": len(filas),
         "mostrados": len(mostradas),
         "omitidos": len(filas) - len(mostradas),
         "tableros": mostradas,
-        "jerarquia_usada": {
-            una_linea(p, LARGO_DE_NOMBRE_DE_PUNTO): [una_linea(h, LARGO_DE_NOMBRE_DE_PUNTO) for h in hijos]
-            for p, hijos in contexto.jerarquia.items()
-        },
         "potencias_kva_en_el_plano": list(inventario.potencias_kva),
         "bancos_condensadores": [{"potencia_kvar": b.kvar, "tension_v": b.tension_v} for b in inventario.bancos],
         "relaciones_tc_primario_a": list(inventario.relaciones_tc),

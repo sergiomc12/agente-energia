@@ -1,5 +1,8 @@
-"""Arranque de la interfaz: `python -m agente_energia.web --demo`, `--csv ruta [--config local.json]` o, sin CSV,
-`--recibos ruta [--unifilar plano.dxf]`.
+"""Arranque de la interfaz: `python -m agente_energia.web --bd local.duckdb` (ver `base_local`), `--demo`,
+`--csv ruta [--config local.json]` o, sin mediciones, `--recibos ruta [--unifilar plano.dxf]`.
+
+Por defecto se conversa: preguntas libres con continuidad. Con `--informe`, y siempre al grabar o repetir, cada
+pregunta produce el informe del local.
 
 El modelo se define con AGENTE_LLM_URL, AGENTE_LLM_MODELO y AGENTE_LLM_API_KEY (por defecto, un servidor local
 compatible con OpenAI); el revisor puede usar otro con AGENTE_REVISOR_URL, AGENTE_REVISOR_MODELO y
@@ -10,12 +13,14 @@ el arranque lo avisa.
 import argparse
 import math
 import sys
+import threading
 from pathlib import Path
 
 from agente_energia.agente.casete import MAX_RETARDO_S, Casete, ClienteGrabador, ClienteReproductor
 from agente_energia.agente.cliente import ClienteLLM, ClienteOpenAI
 from agente_energia.agente.contexto import ContextoLocal
 from agente_energia.agente.contexto_recibos import ContextoRecibos
+from agente_energia.agente.precalentado import precalentar
 from agente_energia.agente.unifilar_contexto import con_unifilar
 from agente_energia.errores import ErrorDatos
 from agente_energia.herramientas.ahorro import Tarifa
@@ -25,6 +30,7 @@ from agente_energia.sintetico.generador import ConfigSintetica, generar
 from agente_energia.sintetico.plano import plano_del_local_sintetico
 from agente_energia.sintetico.recibos import ConfigRecibos, recibos_sinteticos
 from agente_energia.unifilar import leer_unifilar
+from agente_energia.unifilar.dwg import convertidor_dwg_del_entorno
 from agente_energia.unifilar.topologia import construir_topologia
 from agente_energia.web.aplicacion import cargar_configuracion, construir_aplicacion
 from agente_energia.web.servidor import PUERTO_POR_DEFECTO, validar_dominio_publico
@@ -51,6 +57,11 @@ def _argumentos(argv: list[str]) -> argparse.Namespace:
         "--demo", action="store_true", help="datos sintéticos de un local, con anomalías de verdad conocida"
     )
     origen.add_argument("--csv", help="ruta del CSV de consumo del local")
+    origen.add_argument(
+        "--bd",
+        metavar="LOCAL.duckdb",
+        help="base de datos del local, con sus lecturas, ajustes y plano (python -m agente_energia.base_local ingerir)",
+    )
     origen.add_argument(
         "--recibos",
         metavar="RUTA",
@@ -84,6 +95,9 @@ def _argumentos(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--puerto", type=int, default=PUERTO_POR_DEFECTO)
     parser.add_argument("--sin-revisor", action="store_true", help="no usar el revisor independiente")
     parser.add_argument(
+        "--informe", action="store_true", help="sin conversación: cada pregunta produce el informe del local"
+    )
+    parser.add_argument(
         "--trazas", help="carpeta donde guardar una traza JSONL por análisis (contiene datos del local)"
     )
     casete = parser.add_mutually_exclusive_group()
@@ -111,6 +125,8 @@ def _argumentos(argv: list[str]) -> argparse.Namespace:
         parser.error("--unifilar necesita --csv o --recibos: la demostración trae sus propios datos sintéticos")
     if args.config and (args.recibos or args.demo_recibos):
         parser.error("--config es del modo con CSV: con --recibos use --unifilar y --tipo-cambio")
+    if args.bd and (args.config or args.unifilar):
+        parser.error("con --bd la configuración y el plano ya están en la base: ingrésalos con base_local ingerir")
     if args.tipo_cambio is not None and not args.recibos:
         parser.error("--tipo-cambio solo tiene sentido con --recibos")
     if args.dominio_publico:
@@ -146,10 +162,17 @@ def _exigir_solo_demostracion(parser: argparse.ArgumentParser, args: argparse.Na
         parser.error(str(error).splitlines()[0])
 
 
+def _plano_de_demostracion():
+    return construir_topologia(plano_del_local_sintetico(), origen="plano de demostración")
+
+
 def contexto_demo(nombre: str | None = None) -> ContextoLocal:
     """El local sintético de la demostración: mismos datos en cualquier máquina (semilla fija)."""
     crudo, _, _ = generar(ConfigSintetica(sedes=1, dias=DIAS_DEMO, semilla=11))
-    return ContextoLocal.desde_crudo(crudo, nombre=nombre or NOMBRE_DEMO, jerarquia=JERARQUIA_DEMO, tarifa=TARIFA_DEMO)
+    contexto = ContextoLocal.desde_crudo(
+        crudo, nombre=nombre or NOMBRE_DEMO, jerarquia=JERARQUIA_DEMO, tarifa=TARIFA_DEMO
+    )
+    return con_unifilar(contexto, _plano_de_demostracion())
 
 
 def contexto_demo_recibos(nombre: str | None = None) -> ContextoRecibos:
@@ -157,7 +180,7 @@ def contexto_demo_recibos(nombre: str | None = None) -> ContextoRecibos:
     recibos, _ = recibos_sinteticos(CONFIG_DEMO_RECIBOS)
     lecturas = tuple(ReciboLeido.desde_recibo(r) for r in recibos)
     contexto = ContextoRecibos(lecturas, nombre=nombre or NOMBRE_DEMO_RECIBOS)
-    return contexto.con_topologia(construir_topologia(plano_del_local_sintetico(), origen="plano de demostración"))
+    return contexto.con_topologia(_plano_de_demostracion())
 
 
 def _contexto_de_recibos(args: argparse.Namespace) -> ContextoRecibos:
@@ -180,7 +203,9 @@ def _contexto_de_recibos(args: argparse.Namespace) -> ContextoRecibos:
     contexto = ContextoRecibos(
         lecturas, nombre=args.nombre or "local", tipo_cambio=args.tipo_cambio, avisos_de_carga=tuple(avisos)
     )
-    return contexto.con_topologia(leer_unifilar(args.unifilar)) if args.unifilar else contexto
+    if not args.unifilar:
+        return contexto
+    return contexto.con_topologia(leer_unifilar(args.unifilar, convertir_dwg=convertidor_dwg_del_entorno()))
 
 
 def _contexto(args: argparse.Namespace) -> ContextoLocal | ContextoRecibos:
@@ -188,6 +213,10 @@ def _contexto(args: argparse.Namespace) -> ContextoLocal | ContextoRecibos:
         return contexto_demo(args.nombre)
     if args.demo_recibos:
         return contexto_demo_recibos(args.nombre)
+    if args.bd:
+        from agente_energia.base_local import abrir_contexto  # duckdb es opcional: solo se pide si se usa
+
+        return abrir_contexto(args.bd, nombre=args.nombre)
     if args.recibos:
         return _contexto_de_recibos(args)
     opciones = cargar_configuracion(args.config) if args.config else {}
@@ -197,7 +226,9 @@ def _contexto(args: argparse.Namespace) -> ContextoLocal | ContextoRecibos:
         opciones["nombre"] = args.nombre
     contexto = ContextoLocal.desde_csv(args.csv, lectura=lectura, **opciones)
     plano = args.unifilar or plano_de_la_config
-    return con_unifilar(contexto, leer_unifilar(plano)) if plano else contexto
+    if not plano:
+        return contexto
+    return con_unifilar(contexto, leer_unifilar(plano, convertir_dwg=convertidor_dwg_del_entorno()))
 
 
 def _avisar_si_no_es_local(*clientes: ClienteOpenAI | None) -> None:
@@ -232,6 +263,17 @@ def _clientes(args: argparse.Namespace) -> tuple[ClienteLLM, ClienteLLM | None]:
     return cliente, revisor
 
 
+def _lector_de_recibos(args: argparse.Namespace):
+    """Lee los recibos PDF que se adjunten en el chat, o None si no se puede sin mandar su texto fuera de la máquina."""
+    if args.repetir or args.grabar or args.dominio_publico:
+        return None
+    cliente = ClienteOpenAI.desde_entorno(timeout_s=TIMEOUT_DEL_MODELO_S, max_tokens=MAX_TOKENS_EXTRACCION)
+    if not cliente.es_local and not args.permitir_modelo_remoto:
+        return None
+    extractor = llamar_modelo_de(cliente)
+    return lambda ruta: cargar_recibos(ruta, extractor)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _argumentos(sys.argv[1:] if argv is None else argv)
     try:
@@ -245,11 +287,16 @@ def main(argv: list[str] | None = None) -> int:
             puerto=args.puerto,
             carpeta_trazas=args.trazas,
             dominio_publico=args.dominio_publico,
+            conversacion=not (args.informe or args.grabar or args.repetir),
+            convertir_dwg=convertidor_dwg_del_entorno(),
+            leer_recibos=_lector_de_recibos(args),
         )
     except (ErrorDatos, FileNotFoundError, OSError) as error:
         print(error, file=sys.stderr)
         return 2
     _avisar_si_no_es_local(cliente, revisor)
+    if args.bd or args.csv:  # con datos reales las primeras consultas pesan: se hacen mientras se abre la página
+        threading.Thread(target=precalentar, args=(contexto,), daemon=True).start()
     print(
         f"Interfaz en http://127.0.0.1:{httpd.server_address[1]}  (modelo: {cliente.modelo} en {cliente.url_visible})"
     )

@@ -11,6 +11,7 @@ from agente_energia.agente.catalogo import crear_registro
 from agente_energia.agente.contexto import ContextoLocal
 from agente_energia.errores import ErrorDatos
 from agente_energia.herramientas.ahorro import Tarifa
+from agente_energia.modelos import Hallazgo
 from agente_energia.sintetico.generador import ConfigSintetica, generar
 
 PADRE = "S1 General"
@@ -201,7 +202,7 @@ def test_el_resumen_pone_primero_lo_que_no_debe_perderse_si_se_recorta(contexto)
 
 
 def test_energia_mensual_dice_que_feriados_se_descontaron_y_avisa_si_el_periodo_queda_fuera():
-    datos, _, _ = generar(ConfigSintetica(sedes=1, dias=28, inicio="2026-10-05", semilla=3))
+    datos, _, _ = generar(ConfigSintetica(sedes=1, dias=28, inicio="2027-03-01", semilla=3))
     fuera = ContextoLocal.desde_crudo(datos)
     r = correr(fuera, "energia_mensual", punto="S1 General")
     assert r["calendario"]["feriados"] > 0
@@ -211,6 +212,63 @@ def test_energia_mensual_dice_que_feriados_se_descontaron_y_avisa_si_el_periodo_
 def test_energia_mensual_dentro_del_calendario_no_avisa(contexto):
     r = correr(contexto, "energia_mensual", punto="S1 General")
     assert r["calendario"]["aviso"] is None
+
+
+def test_el_calendario_cubre_setiembre_de_2026_sin_avisar_en_falso():
+    datos, _, _ = generar(ConfigSintetica(sedes=1, dias=28, inicio="2026-09-01", semilla=3))
+    r = correr(ContextoLocal.desde_crudo(datos), "energia_mensual", punto="S1 General")
+    assert r["calendario"]["aviso"] is None
+
+
+def test_la_reactiva_trae_escrito_si_esta_por_encima_o_por_debajo_del_limite(contexto):
+    por_encima = correr(contexto, "analizar_reactiva", tan_phi_objetivo=0)
+    assert list(por_encima)[0] == "conclusion", "va primero para que un recorte no se la lleve"
+    assert "POR ENCIMA del límite de 0,00" in por_encima["conclusion"]
+    sin_exceso = correr(contexto, "analizar_reactiva", tan_phi_objetivo=2)
+    assert "no se encontró" in sin_exceso["conclusion"] and "2,00" in sin_exceso["conclusion"]
+
+
+@pytest.mark.parametrize(
+    ("tan_media", "esperado"), [(0.52, "POR ENCIMA del límite de 0,30"), (0.25, "en promedio no pasa el límite")]
+)
+def test_la_conclusion_de_reactiva_compara_la_media_con_el_limite(tan_media, esperado):
+    evidencia = {"tan_phi_medio": tan_media, "factor_potencia_medio": 0.89, "meses_con_exceso": 1}
+    hallazgo = Hallazgo(
+        tipo="exceso_reactiva",
+        punto="Medidor",
+        severidad="media",
+        explicacion="x",
+        evidencia={**evidencia, "meses_evaluados": 6},
+    )
+    texto = catalogo_acciones._conclusion_reactiva([hallazgo], 0.3)
+    assert esperado in texto and "al menos 0,96" in texto
+
+
+CLAVE_INCONSISTENCIAS = "inconsistencias_entre_medidores"
+
+
+def test_un_general_que_mide_menos_que_lo_que_cuelga_de_el_se_reporta(crudo):
+    # el plano dice que el alumbrado alimenta al general: imposible, registra mucho menos que lo que «cuelga» de él
+    al_reves = ContextoLocal.desde_crudo(crudo[0], jerarquia={"S1 Alumbrado 1": (PADRE,)})
+    for nombre in ("calidad_de_datos", "detectar_anomalias"):
+        r = correr(al_reves, nombre)
+        [caso] = r[CLAVE_INCONSISTENCIAS]
+        assert caso["punto"] == "S1 Alumbrado 1" and caso["submedidores"] == [PADRE]
+        assert caso["kwh_del_general"] < caso["kwh_de_sus_submedidores"]
+        assert 0 < caso["el_general_marca_de_menos_pct"] < 100
+        assert "no puede medir menos" in caso["explicacion"]
+    assert list(correr(al_reves, "calidad_de_datos"))[0] == CLAVE_INCONSISTENCIAS
+
+
+def test_si_los_generales_cuadran_no_se_agrega_nada(contexto):
+    assert CLAVE_INCONSISTENCIAS not in correr(contexto, "calidad_de_datos")
+    assert CLAVE_INCONSISTENCIAS not in correr(contexto, "detectar_anomalias")
+
+
+def test_al_filtrar_anomalias_por_otro_punto_no_se_cuela_la_inconsistencia(crudo):
+    al_reves = ContextoLocal.desde_crudo(crudo[0], jerarquia={"S1 Alumbrado 1": (PADRE,)})
+    assert CLAVE_INCONSISTENCIAS not in correr(al_reves, "detectar_anomalias", punto="S1 Chiller")
+    assert CLAVE_INCONSISTENCIAS in correr(al_reves, "detectar_anomalias", punto="S1 Alumbrado 1")
 
 
 def test_el_desde_csv_reenvia_las_opciones_de_lectura(crudo, tmp_path):

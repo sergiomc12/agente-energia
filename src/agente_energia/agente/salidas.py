@@ -1,7 +1,8 @@
 """Ayudas comunes de las herramientas del agente: números JSON, caché, validación de puntos y hallazgos compactos."""
 
 import math
-from collections.abc import Callable, Mapping
+import threading
+from collections.abc import Callable, Mapping, Sequence
 
 import pandas as pd
 
@@ -21,9 +22,18 @@ def num(valor, decimales: int = 1):
     return round(float(valor), decimales)
 
 
+def raices_de(jerarquia: Mapping[str, Sequence[str]]) -> list[str]:
+    """Los medidores de la jerarquía que no cuelgan de ningún otro."""
+    hijos = {hijo for de_un_padre in jerarquia.values() for hijo in de_un_padre}
+    return sorted(padre for padre in jerarquia if padre not in hijos)
+
+
 def en_cache(contexto: "ContextoLocal | ContextoRecibos", clave: str, calcular: Callable[[], object]):
     if clave not in contexto.cache:
-        contexto.cache[clave] = calcular()
+        # un candado por cálculo: el precalentado y una pregunta no hacen a la vez el mismo trabajo lento
+        with contexto.cache.setdefault(("candado", clave), threading.RLock()):
+            if clave not in contexto.cache:
+                contexto.cache[clave] = calcular()
     return contexto.cache[clave]
 
 

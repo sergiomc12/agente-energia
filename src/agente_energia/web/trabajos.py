@@ -19,7 +19,7 @@ MAX_CHARS_PREGUNTA = 2000
 MAX_SIMULTANEOS = 1
 MAX_CONSERVADOS = 20
 
-Ejecutor = Callable[[str, Callable[[str, object], None]], ResultadoAnalisis]
+Ejecutor = Callable[..., ResultadoAnalisis]  # (pregunta, observador, [conversacion=id])
 
 
 class ErrorOcupado(ErrorDatos):
@@ -39,7 +39,7 @@ class GestorDeTrabajos:
         self._trabajos: OrderedDict[str, dict] = OrderedDict()
         self._cerrojo = threading.Lock()
 
-    def iniciar(self, pregunta: str) -> str:
+    def iniciar(self, pregunta: str, conversacion: str | None = None) -> str:
         pregunta = limpio(pregunta).strip() if isinstance(pregunta, str) else ""
         if not pregunta or len(pregunta) > MAX_CHARS_PREGUNTA:
             raise ValueError(
@@ -66,7 +66,8 @@ class GestorDeTrabajos:
             }
             self._podar()
         try:
-            threading.Thread(target=self._correr, args=(id_, pregunta), daemon=True).start()
+            datos = {} if conversacion is None else {"conversacion": conversacion}
+            threading.Thread(target=self._correr, args=(id_, pregunta), kwargs=datos, daemon=True).start()
         except Exception:  # noqa: BLE001 (sin hilo el trabajo no corre: se marca y no ocupa el único cupo)
             self._actualizar(
                 id_,
@@ -110,9 +111,9 @@ class GestorDeTrabajos:
             elif tipo == "paso" and isinstance(dato, PasoTraza):
                 trabajo["pasos"].append(paso_a_dict(dato))
 
-    def _correr(self, id_: str, pregunta: str) -> None:
+    def _correr(self, id_: str, pregunta: str, **datos) -> None:
         try:
-            resultado = self._ejecutar(pregunta, lambda tipo, dato: self._observar(id_, tipo, dato))
+            resultado = self._ejecutar(pregunta, lambda tipo, dato: self._observar(id_, tipo, dato), **datos)
             self._actualizar(id_, estado="listo", fase="listo", resultado=resultado_a_dict(resultado))
         except ErrorDatos as error:
             self._actualizar(id_, estado="error", error=str(error))

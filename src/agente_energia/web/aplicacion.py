@@ -5,20 +5,25 @@ import datetime
 import json
 import math
 import secrets
+import tempfile
 import time
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from agente_energia.agente.casete import ClienteReproductor
-from agente_energia.agente.catalogo import crear_registro, resumen_del_local
 from agente_energia.agente.cliente import ClienteLLM
 from agente_energia.agente.contexto import ContextoLocal
 from agente_energia.agente.contexto_recibos import ContextoRecibos
-from agente_energia.agente.flujo import analizar
+from agente_energia.agente.flujo import Turno, analizar
 from agente_energia.agente.traza import escribir_traza
 from agente_energia.errores import ErrorDatos
 from agente_energia.herramientas.ahorro import Tarifa
 from agente_energia.herramientas.energia import CalendarioPunta
+from agente_energia.unifilar.dwg import ConvertirDwg
+from agente_energia.web.adjuntos import Adjuntos
+from agente_energia.web.conversaciones import RESPUESTA_NO_VERIFICADA, Conversaciones
+from agente_energia.web.local_en_marcha import LeerRecibos, LocalEnMarcha
+from agente_energia.web.locales import Locales
 from agente_energia.web.servidor import HOST_POR_DEFECTO, PUERTO_POR_DEFECTO, crear_servidor
 from agente_energia.web.trabajos import MAX_SIMULTANEOS, GestorDeTrabajos
 
@@ -28,6 +33,13 @@ PREGUNTAS_SUGERIDAS = (
     "¿Dónde puedo ahorrar más energía en este local?",
     "¿Hay problemas en las mediciones que deba corregir antes de confiar en las cifras?",
     "¿Cuánto pago de más por energía reactiva y cómo lo evito?",
+)
+PREGUNTAS_DE_CONVERSACION = (
+    "¿Por qué un mes consumí más que el anterior?",
+    "¿Detectas alguna anomalía en mi consumo?",
+    "¿Cuánto voy a consumir el próximo mes?",
+    "¿Cuáles son mis puntos de medición principales y qué cuelga de cada uno?",
+    "¿Dónde puedo ahorrar más energía en este local?",
 )
 PREGUNTAS_SUGERIDAS_RECIBOS = (
     "¿Dónde puedo ahorrar más con lo que dicen mis recibos?",
@@ -72,13 +84,21 @@ def cargar_configuracion(ruta: str | Path) -> dict:
     Devuelve las opciones de `ContextoLocal` y, aparte, `lectura` (opciones de `cargar_csv`) y `unifilar` (ruta del
     plano, resuelta respecto al JSON) si se dieron.
     """
+    return interpretar_configuracion(leer_json_de_configuracion(ruta), Path(ruta))
+
+
+def leer_json_de_configuracion(ruta: str | Path) -> object:
     ruta = Path(ruta)
     try:
-        datos = json.loads(ruta.read_text(encoding="utf-8"))
+        return json.loads(ruta.read_text(encoding="utf-8"))
     except OSError:
         raise _error(ruta, "no se pudo leer el archivo") from None
     except ValueError:
         raise _error(ruta, "no es un JSON válido") from None
+
+
+def interpretar_configuracion(datos: object, ruta: Path) -> dict:
+    """Valida el contenido de una configuración; `ruta` es de dónde salió (para los errores y las rutas relativas)."""
     if not isinstance(datos, dict):
         raise _error(ruta, "debe ser un objeto JSON")
     desconocidas = sorted(set(datos) - set(CLAVES_DE_CONFIGURACION))
@@ -189,11 +209,21 @@ def construir_aplicacion(
     max_correcciones: int = 1,
     carpeta_trazas: Path | str | None = None,
     dominio_publico: str | None = None,
+    conversacion: bool = False,
+    convertir_dwg: ConvertirDwg | None = None,
+    leer_recibos: LeerRecibos | None = None,
+    carpeta_adjuntos: Path | str | None = None,
 ) -> ThreadingHTTPServer:
     """Servidor listo para `serve_forever`: cada pregunta corre el agente con las herramientas del contexto.
 
     Un `dominio_publico` solo se admite con una grabación reproducida (sin datos que salgan a ningún modelo). Como esas
     respuestas no cuestan GPU, varios visitantes pueden preguntar a la vez sin que uno ocupe el único cupo.
+
+    Con `conversacion` se aceptan preguntas libres que recuerdan las anteriores y reciben una respuesta corta; sin él,
+    cada pregunta produce el informe del local (el modo de las grabaciones).
+
+    En conversación con un modelo real el usuario puede adjuntar su plano (DWG con `convertir_dwg`, o DXF) y sus
+    recibos PDF (con `leer_recibos`): el local crece mientras corre. Con una grabación o un dominio público, no.
     """
     if dominio_publico is not None and not isinstance(cliente, ClienteReproductor):
         raise ErrorDatos(
@@ -201,29 +231,77 @@ def construir_aplicacion(
             "WHY: con un modelo real un visitante cualquiera gastaría GPU y vería datos del local.\n"
             "FIX: arrancar con --demo --repetir RUTA, o quitar --dominio-publico."
         )
-    max_simultaneos = MAX_SIMULTANEOS_PUBLICO if dominio_publico is not None else MAX_SIMULTANEOS
-    registro = crear_registro(contexto)
-    resumen = resumen_del_local(contexto)
-
-    def ejecutar(pregunta, observador):
-        resultado = analizar(
-            cliente, registro, pregunta, revisor=revisor, max_correcciones=max_correcciones, observador=observador
+    if dominio_publico is not None and conversacion:
+        raise ErrorDatos(
+            "ERROR: un dominio público no admite conversación.\n"
+            "WHY: la memoria de conversaciones no separa visitantes y una grabación no puede responder preguntas "
+            "libres.\n"
+            "FIX: quitar el modo conversación o --dominio-publico."
         )
+    max_simultaneos = MAX_SIMULTANEOS_PUBLICO if dominio_publico is not None else MAX_SIMULTANEOS
+    grabacion = isinstance(cliente, ClienteReproductor)
+    # una grabación solo responde lo grabado: las preguntas de la portada darían error
+    primero = LocalEnMarcha(contexto, con_portada=not grabacion, convertir_dwg=convertir_dwg, leer_recibos=leer_recibos)
+    locales = Locales(
+        primero,
+        lambda nombre: LocalEnMarcha(
+            None, con_portada=not grabacion, convertir_dwg=convertir_dwg, leer_recibos=leer_recibos, nombre=nombre
+        ),
+    )
+    memoria = Conversaciones()
+
+    def ejecutar(pregunta, observador, conversacion: str | None = None):
+        registro, sistema = locales.para_preguntar()  # lo vigente al empezar: un adjunto no lo cambia a medias
+        extra = {}
+        if conversacion is not None:
+            extra = {
+                "historial": memoria.historial(conversacion),
+                "sistema": sistema,
+                "exigir_graves": False,
+                "revisar_solo_recomendaciones": True,
+                "exigir_consulta": True,
+            }
+        resultado = analizar(
+            cliente,
+            registro,
+            pregunta,
+            revisor=revisor,
+            max_correcciones=max_correcciones,
+            observador=observador,
+            **extra,
+        )
+        if conversacion is not None and resultado.texto.strip():
+            recordado = resultado.texto if resultado.aprobado else RESPUESTA_NO_VERIFICADA
+            memoria.agregar(conversacion, Turno(pregunta, recordado, resultado.traza))
         _escribir_traza_si_se_pidio(Path(carpeta_trazas) if carpeta_trazas else None, resultado, pregunta)
         return resultado
 
+    if isinstance(contexto, ContextoRecibos):
+        sugeridas = PREGUNTAS_SUGERIDAS_RECIBOS
+    else:
+        sugeridas = PREGUNTAS_DE_CONVERSACION if conversacion else PREGUNTAS_SUGERIDAS
     estado = {
         "modelo": nombre_modelo,
         "revisor": revisor is not None,
-        "preguntas_sugeridas": list(
-            PREGUNTAS_SUGERIDAS_RECIBOS if isinstance(contexto, ContextoRecibos) else PREGUNTAS_SUGERIDAS
-        ),
+        "conversacion": conversacion,
+        "preguntas_sugeridas": list(sugeridas),
     }
+    adjuntos = None
+    if conversacion and not grabacion and dominio_publico is None:
+        carpeta = Path(carpeta_adjuntos) if carpeta_adjuntos else Path(tempfile.mkdtemp(prefix="adjuntos_"))
+        adjuntos = Adjuntos(carpeta, locales.procesar, destino=locales.destino_activo)
+    estado["adjuntos"] = adjuntos is not None
+    estado["locales"] = adjuntos is not None  # varios locales solo tienen sentido si se pueden adjuntar
     return crear_servidor(
         GestorDeTrabajos(ejecutar, max_simultaneos=max_simultaneos),
-        lambda: resumen,
+        lambda: locales.activo.ficha,
         estado,
         host=host,
         puerto=puerto,
         dominio_publico=dominio_publico,
+        # el local activo cambia: se resuelve en cada pedido, no al arrancar
+        # un local sin mediciones responde «no_disponible»; cualquiera puede tenerlas al adjuntar un CSV
+        panorama=(lambda: locales.activo.portada()) if not grabacion else None,  # noqa: PLW0108
+        adjuntos=adjuntos,
+        locales=locales if adjuntos is not None else None,
     )

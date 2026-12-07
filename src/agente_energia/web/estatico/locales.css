@@ -1,0 +1,57 @@
+/* Selector de locales en la barra superior y el formulario corto para crear uno nuevo. */
+
+body.con-locales .ficha > div:first-child { display: none; } /* el nombre del local ya lo dice el selector */
+
+.locales { position: relative; display: flex; align-items: center; gap: .45rem; flex-shrink: 0; }
+.locales[hidden] { display: none; }
+
+#elegir-local {
+  max-width: 17rem; padding: .38rem 2rem .38rem .85rem; border: 1px solid rgba(255, 255, 255, .55);
+  border-radius: 999px; color: var(--blanco); font: 600 .86rem var(--sans); cursor: pointer;
+  background: rgba(255, 255, 255, .14) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='white' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right .8rem center;
+  appearance: none; text-overflow: ellipsis;
+}
+#elegir-local option { color: var(--pizarra); background: var(--blanco); }
+#elegir-local:hover { background-color: rgba(255, 255, 255, .24); }
+#elegir-local:focus-visible, .nuevo-local:focus-visible { outline: 2px solid var(--blanco); outline-offset: 2px; }
+
+.nuevo-local {
+  padding: .38rem .8rem; border: 1px dashed rgba(255, 255, 255, .7); border-radius: 999px;
+  color: var(--blanco); background: transparent; font: 600 .82rem var(--sans); cursor: pointer; white-space: nowrap;
+}
+.nuevo-local:hover { border-style: solid; background: rgba(255, 255, 255, .14); }
+
+.form-nuevo-local {
+  position: absolute; top: calc(100% + .6rem); right: 0; z-index: 30; display: grid; gap: .5rem;
+  width: 18rem; padding: .9rem 1rem; border-radius: 14px; color: var(--pizarra); background: var(--blanco);
+  box-shadow: 0 12px 32px rgba(20, 50, 60, .22);
+}
+.form-nuevo-local[hidden] { display: none; }
+.form-nuevo-local label { font: 700 .78rem var(--sans); letter-spacing: .04em; color: var(--turquesa-oscuro); }
+.form-nuevo-local input {
+  padding: .5rem .7rem; border: 1px solid #c9d6da; border-radius: 10px; font: .92rem var(--sans); color: var(--pizarra);
+}
+.form-nuevo-local input:focus { outline: 2px solid var(--turquesa); outline-offset: 0; border-color: transparent; }
+.form-nuevo-local div { display: flex; gap: .5rem; justify-content: flex-end; }
+.crear-local {
+  padding: .42rem 1rem; border: 0; border-radius: 999px; color: var(--blanco); background: var(--turquesa-oscuro);
+  font: 700 .85rem var(--sans); cursor: pointer;
+}
+.crear-local:hover { background: var(--turquesa); }
+
+/* aviso en el chat cuando cambia el local */
+.turno.aviso-local {
+  margin-left: 3.2rem; padding: .7rem 1rem; border-left: 3px solid var(--menta-oscuro, #2c9d74); border-radius: 10px;
+  background: rgba(111, 216, 178, .14);
+}
+.turno.aviso-local p { margin: 0; }
+.turno.aviso-local .adj-nota { margin-top: .2rem; font-size: .86rem; opacity: .8; }
+.adj-local { color: var(--turquesa-oscuro); font-weight: 600; }
+
+@media (max-width: 760px) {
+  body.con-locales .cabecera, body.con-locales.con-panorama .cabecera { flex-wrap: wrap; row-gap: .45rem; }
+  .locales { order: 3; flex: 1 1 100%; min-width: 0; }
+  #elegir-local { flex: 1 1 0; min-width: 0; width: 100%; max-width: none; }
+  .form-nuevo-local { left: 0; right: auto; width: min(18rem, 92vw); }
+  .turno.aviso-local { margin-left: 0; }
+}

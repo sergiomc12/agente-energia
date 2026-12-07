@@ -106,6 +106,27 @@ def test_un_punto_medido_que_el_plano_no_nombra_se_informa(base):
     assert "S1 Alumbrado 2" in r["sin_pareja_en_mediciones"]
 
 
+def test_dice_cuales_son_los_puntos_principales_y_que_cuelga_de_cada_uno(base):
+    r = correr(con_unifilar(base, _plano()))
+    assert r["medidores_principales"] == ["S1 General"]
+    frase = r["puntos_principales"]
+    assert frase.startswith("Puntos de medición principales") and "«S1 General»" in frase
+    assert "Bajo «S1 General»: " in frase and all(f"«{hijo}»" in frase for hijo in HIJOS)
+
+
+def test_los_medidores_fuera_de_la_jerarquia_no_se_presentan_como_submedidores(base):
+    a_mano = ContextoLocal(base.df, base.reporte, jerarquia={"S1 General": ("S1 Chiller",)})
+    frase = correr(con_unifilar(a_mano, _plano()))["puntos_principales"]
+    debajo, sin_ubicacion = frase.split("Sin ubicación en la jerarquía")
+    assert "S1 Alumbrado 1" not in debajo and "«S1 Alumbrado 1»" in sin_ubicacion
+
+
+def test_sin_jerarquia_no_se_inventan_puntos_principales(base):
+    r = correr(con_unifilar(base, construir_topologia([TextoPlano("HOLA", 0, 0)], origen="raro.dxf")))
+    assert r["medidores_principales"] == []
+    assert "no se puede saber" in r["puntos_principales"].lower()
+
+
 def test_un_plano_ilegible_se_declara_no_determinable_sin_romper(base):
     r = correr(con_unifilar(base, construir_topologia([TextoPlano("HOLA", 0, 0)], origen="raro.dxf")))
     assert r["estado"] == "no_determinable"

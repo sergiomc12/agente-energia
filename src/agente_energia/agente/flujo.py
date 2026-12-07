@@ -8,10 +8,12 @@ advertencias en lugar de ocultarlo.
 
 import json
 import time
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 
 from agente_energia.agente.bucle import Observador, PasoTraza, ResultadoAgente, avisar, ejecutar_agente
 from agente_energia.agente.cliente import ClienteLLM
+from agente_energia.agente.prompts import PROMPT_SISTEMA
 from agente_energia.agente.registro import Registro
 from agente_energia.agente.revisor import Veredicto, revisar
 from agente_energia.agente.verificador import MAX_CHARS_INFORME, ResultadoVerificacion, verificar_cifras
@@ -19,6 +21,37 @@ from agente_energia.errores import ErrorDatos
 
 MAX_CORRECCIONES = 1
 MAX_CHARS_NOMBRE_CITADO = 80
+HERRAMIENTA_DE_RECOMENDACIONES = "priorizar_acciones"
+AVISO_SIN_REVISOR = "Sin revisor independiente: el informe solo pasó el verificador de cifras."
+AVISO_SIN_CIFRAS = "El informe no trae cifras con unidad: no hay nada que verificar."
+# lo que se añade a todo pedido de corrección: quien pregunta no ve los borradores
+SIN_NARRAR_LA_CORRECCION = (
+    " Quien pregunta no vio tu texto anterior: entrega solo el texto final, sin decir que corriges."
+)
+# un modelo que contesta de memoria inventa: en vivo afirmó que no se pagaba reactiva sin haber mirado los datos
+PEDIDO_SIN_CONSULTA = (
+    "No consultaste ninguna herramienta en este turno y no puedes contestar de memoria. Llama a la herramienta que "
+    "tiene el dato y responde solo con lo que devuelva. Si la pregunta no es sobre la energía del local, dilo en una "
+    "frase."
+)
+AVISO_SIN_CONSULTA = "La respuesta no consultó los datos del local en este turno: no está comprobada."
+# en el historial queda qué se consultó, no lo que salió: así el modelo ve que antes de contestar se consulta
+RESULTADO_ANTERIOR = (
+    "Resultado de un turno anterior, no se conserva. Si hace falta un dato, vuelve a llamar la herramienta."
+)
+
+
+@dataclass(frozen=True)
+class Turno:
+    """Una pregunta ya contestada de la conversación: lo que se dijo y la evidencia que lo respaldó."""
+
+    pregunta: str
+    respuesta: str
+    traza: tuple[PasoTraza, ...] = ()
+    ultimo_indice: int = 0  # el mayor número de paso usado en la conversación hasta este turno
+
+    def mayor_indice(self) -> int:
+        return max([self.ultimo_indice, *(paso.indice for paso in self.traza)])
 
 
 @dataclass(frozen=True)
@@ -59,27 +92,61 @@ def analizar(
     revisor: ClienteLLM | None = None,
     max_correcciones: int = MAX_CORRECCIONES,
     observador: Observador | None = None,
+    historial: Sequence[Turno] = (),
+    sistema: str = PROMPT_SISTEMA,
+    exigir_graves: bool = True,
+    revisar_solo_recomendaciones: bool = False,
+    exigir_consulta: bool = False,
     **opciones_del_agente,
 ) -> ResultadoAnalisis:
     """Responde `pregunta` con el agente y lo somete al verificador de cifras y, si se da, al revisor.
+
+    Con `historial` es una conversación: el modelo ve las preguntas y respuestas anteriores, y una cifra puede
+    respaldarse con la evidencia de esos turnos (el resultado solo trae los pasos de este). `exigir_graves=False` no
+    obliga a una respuesta a nombrar todos los hallazgos graves. Con `revisar_solo_recomendaciones` el revisor solo
+    actúa si la respuesta se apoyó en las acciones priorizadas: una pregunta de consulta no es un informe. Con
+    `exigir_consulta` una respuesta dada sin consultar ninguna herramienta en este turno se manda a corregir y, si
+    insiste, no se aprueba: el verificador solo mira cifras con unidad y no ve una afirmación inventada.
 
     `observador(tipo, dato)` recibe `("fase", nombre)` al cambiar de etapa y `("paso", PasoTraza)` por cada
     herramienta, para mostrar el avance en vivo.
     """
     inicio = time.monotonic()
     avisar(observador, "fase", "consultando")
-    agente = ejecutar_agente(cliente, registro, pregunta, observador=observador, **opciones_del_agente)
+    previa = [paso for turno in historial for paso in turno.traza]
+    primer_indice = max((turno.mayor_indice() for turno in historial), default=0) + 1
+    if historial:
+        mensajes = [{"role": "system", "content": sistema}]
+        for turno in historial:
+            mensajes += _mensajes_del_turno(turno)
+        agente = ejecutar_agente(
+            cliente,
+            registro,
+            mensajes=[*mensajes, {"role": "user", "content": pregunta}],
+            primer_indice=primer_indice,
+            observador=observador,
+            **opciones_del_agente,
+        )
+    else:
+        agente = ejecutar_agente(
+            cliente, registro, pregunta, sistema=sistema, observador=observador, **opciones_del_agente
+        )
     acumulado = _Acumulado([])
     acumulado.sumar(agente)
     correcciones, fallo_de_correccion = 0, None
     while True:
         avisar(observador, "fase", "verificando")
-        verificacion = verificar_cifras(agente.texto, acumulado.traza, pregunta)
-        revisable = _es_revisable(agente, verificacion)
-        if revisor is not None and revisable:
+        # de las preguntas solo cuenta la actual: una cifra que alguien afirmó antes no es evidencia
+        verificacion = verificar_cifras(agente.texto, [*acumulado.traza, *previa], pregunta, exigir_graves)
+        recomienda = any(paso.herramienta == HERRAMIENTA_DE_RECOMENDACIONES for paso in acumulado.traza)
+        omitido = revisor is not None and revisar_solo_recomendaciones and not recomienda
+        activo = None if omitido else revisor
+        sin_consulta = exigir_consulta and not any(paso.ok for paso in acumulado.traza)
+        revisable = _es_revisable(agente, verificacion) and not sin_consulta
+        if activo is not None and revisable:
             avisar(observador, "fase", "revisando")
-        veredicto = _revisar(revisor, agente.texto, acumulado, pregunta, verificacion) if revisable else None
-        pedido = _pedido_de_correccion(agente, verificacion, veredicto)
+        veredicto = _revisar(activo, agente.texto, acumulado, previa, pregunta, verificacion) if revisable else None
+        pedido = _pedido_de_correccion(agente, verificacion, veredicto, sin_consulta)
         if pedido is None or correcciones >= max_correcciones:
             break
         correcciones += 1
@@ -88,8 +155,8 @@ def analizar(
             corregido = ejecutar_agente(
                 cliente,
                 registro,
-                mensajes=[*agente.mensajes, {"role": "user", "content": pedido}],
-                primer_indice=len(acumulado.traza) + 1,
+                mensajes=[*agente.mensajes, {"role": "user", "content": pedido + SIN_NARRAR_LA_CORRECCION}],
+                primer_indice=primer_indice + len(acumulado.traza),
                 observador=observador,
                 **opciones_del_agente,
             )
@@ -99,16 +166,43 @@ def analizar(
         agente = corregido
         acumulado.sumar(agente)
     avisar(observador, "fase", "listo")
-    return _resultado(
+    resultado = _resultado(
         agente,
         acumulado,
         verificacion,
         veredicto,
-        revisor,
+        activo,
         correcciones,
         fallo_de_correccion,
         time.monotonic() - inicio,
     )
+    # al conversar, una respuesta sin cifras es normal; y si el revisor no se usó a propósito, tampoco es un defecto
+    sobran = {AVISO_SIN_REVISOR} if omitido else set()
+    sobran |= set() if exigir_graves else {AVISO_SIN_CIFRAS}
+    advertencias = tuple(a for a in resultado.advertencias if a not in sobran)
+    if exigir_consulta and not any(paso.ok for paso in acumulado.traza):
+        return replace(resultado, aprobado=False, advertencias=(AVISO_SIN_CONSULTA, *advertencias))
+    return replace(resultado, advertencias=advertencias)
+
+
+def _mensajes_del_turno(turno: Turno) -> list[dict]:
+    """Un turno anterior tal como ocurrió: la pregunta, las consultas hechas (sin sus resultados) y la respuesta."""
+    consultas = [paso for paso in turno.traza if paso.ok and paso.argumentos is not None]
+    mensajes: list[dict] = [{"role": "user", "content": turno.pregunta}]
+    if consultas:
+        llamadas = [
+            {
+                "id": f"previa{paso.indice}",
+                "type": "function",
+                "function": {"name": paso.herramienta, "arguments": json.dumps(paso.argumentos, ensure_ascii=False)},
+            }
+            for paso in consultas
+        ]
+        mensajes.append({"role": "assistant", "content": None, "tool_calls": llamadas})
+        mensajes += [
+            {"role": "tool", "tool_call_id": llamada["id"], "content": RESULTADO_ANTERIOR} for llamada in llamadas
+        ]
+    return [*mensajes, {"role": "assistant", "content": turno.respuesta}]
 
 
 def _es_revisable(agente: ResultadoAgente, verificacion: ResultadoVerificacion) -> bool:
@@ -117,11 +211,19 @@ def _es_revisable(agente: ResultadoAgente, verificacion: ResultadoVerificacion) 
 
 
 def _revisar(
-    revisor: ClienteLLM | None, texto: str, acumulado: _Acumulado, pregunta: str, verificacion: ResultadoVerificacion
+    revisor: ClienteLLM | None,
+    texto: str,
+    acumulado: _Acumulado,
+    previa: Sequence[PasoTraza],
+    pregunta: str,
+    verificacion: ResultadoVerificacion,
 ) -> Veredicto | None:
     if revisor is None:
         return None
-    veredicto = revisar(revisor, texto, acumulado.traza, pregunta, verificacion)
+    # de los turnos anteriores solo los pasos que respaldan alguna cifra: sin ellos rechazaría una cifra legítima
+    citados = {cifra.paso for cifra in verificacion.cifras}
+    evidencia = [*(paso for paso in previa if paso.indice in citados), *acumulado.traza]
+    veredicto = revisar(revisor, texto, evidencia, pregunta, verificacion)
     acumulado.tokens_entrada += veredicto.tokens_entrada
     acumulado.tokens_salida += veredicto.tokens_salida
     acumulado.segundos_modelo += veredicto.segundos
@@ -139,7 +241,7 @@ def _citar(nombre: str) -> str:
 
 
 def _pedido_de_correccion(
-    agente: ResultadoAgente, verificacion: ResultadoVerificacion, veredicto: Veredicto | None
+    agente: ResultadoAgente, verificacion: ResultadoVerificacion, veredicto: Veredicto | None, sin_consulta: bool
 ) -> str | None:
     if not agente.texto.strip():
         return "Tu respuesta llegó vacía. Escribe el informe en texto, siguiendo el formato indicado."
@@ -148,6 +250,8 @@ def _pedido_de_correccion(
             "Tu informe se cortó por el límite de longitud del modelo. Escríbelo más corto: menos acciones, "
             "frases breves y solo las cifras indispensables."
         )
+    if sin_consulta:
+        return PEDIDO_SIN_CONSULTA
     if not verificacion.aprobado:
         return " ".join(_reproches_del_verificador(verificacion))
     if veredicto is not None and veredicto.valido and not veredicto.aprobado:
@@ -235,9 +339,9 @@ def _advertencias(
     if verificacion.omitidos:
         avisos.append(f"Hallazgos graves que el informe no menciona: {', '.join(verificacion.omitidos)}.")
     if agente.texto.strip() and not verificacion.hay_cifras and not verificacion.demasiado_largo:
-        avisos.append("El informe no trae cifras con unidad: no hay nada que verificar.")
+        avisos.append(AVISO_SIN_CIFRAS)
     if revisor is None:
-        avisos.append("Sin revisor independiente: el informe solo pasó el verificador de cifras.")
+        avisos.append(AVISO_SIN_REVISOR)
     elif veredicto is not None and not veredicto.valido:
         avisos.append(f"El revisor no pudo evaluar el informe: {veredicto.motivo}.")
     elif veredicto is not None and not veredicto.aprobado:

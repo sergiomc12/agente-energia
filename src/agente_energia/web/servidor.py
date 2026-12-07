@@ -11,19 +11,24 @@ seguridad.
 import contextlib
 import json
 import re
+import secrets
 import socket
 import threading
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from agente_energia.errores import ErrorDatos
+from agente_energia.web.adjuntos import MAX_CSV_BYTES, Adjuntos, reconocer_formato, tope_de_bytes
 from agente_energia.web.trabajos import ErrorOcupado, GestorDeTrabajos
 
 HOST_POR_DEFECTO = "127.0.0.1"
 PUERTO_POR_DEFECTO = 8765
 MAX_CUERPO_BYTES = 8192
+MAX_CUERPO_LOCALES = 1024  # un pedido de locales solo lleva un nombre o un id
+ID_DE_CONVERSACION = re.compile(r"[0-9a-f]{32}")
+CABEZA_ADJUNTO_BYTES = 64 * 1024  # lo que se lee primero para reconocer el formato
 MAX_DESCARTE_BYTES = 65536  # lo que se lee y tira antes de rechazar, para que el cliente reciba la respuesta
 TIEMPO_DE_ESPERA_S = 15.0
 TIEMPO_DE_VACIADO_S = 0.15  # lo que se espera a que llegue la petición de un cliente al que se le dice 503
@@ -39,6 +44,13 @@ ESTATICOS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/estilos.css": ("estilos.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/panorama.css": ("panorama.css", "text/css; charset=utf-8"),
+    "/panorama.js": ("panorama.js", "text/javascript; charset=utf-8"),
+    "/adjuntos.css": ("adjuntos.css", "text/css; charset=utf-8"),
+    "/adjuntos.js": ("adjuntos.js", "text/javascript; charset=utf-8"),
+    "/locales.css": ("locales.css", "text/css; charset=utf-8"),
+    "/locales.js": ("locales.js", "text/javascript; charset=utf-8"),
+    "/tema.css": ("tema.css", "text/css; charset=utf-8"),
 }
 RUTA_ANALISIS = re.compile(r"^/api/analisis/([0-9a-f]{12})$")
 LARGO_VALIDO = re.compile(r"\d{1,9}")
@@ -130,9 +142,9 @@ class _Manejador(BaseHTTPRequestHandler):
         valor = (self.headers.get("Content-Length") or "0").strip()
         return int(valor) if LARGO_VALIDO.fullmatch(valor) else None
 
-    def _descartar_cuerpo(self) -> None:
+    def _descartar_cuerpo(self, ya_leidos: int = 0) -> None:
         """Lee y tira el cuerpo no usado: si se cierra con datos pendientes, Windows aborta la conexión del cliente."""
-        largo = self._largo_del_cuerpo() or 0
+        largo = max((self._largo_del_cuerpo() or 0) - ya_leidos, 0)
         with contextlib.suppress(OSError):
             self.rfile.read(min(largo, MAX_DESCARTE_BYTES))
         self.close_connection = True
@@ -224,14 +236,18 @@ class _Manejador(BaseHTTPRequestHandler):
             return self._json(200, self.server.info_local())
         if ruta == "/api/estado":
             return self._json(200, self.server.estado)
+        if ruta == "/api/panorama":
+            return self._json(200, self.server.panorama())
+        if ruta == "/api/adjuntos" and self.server.adjuntos is not None:
+            return self._json(200, self.server.adjuntos.estado())
+        if ruta == "/api/locales" and self.server.locales is not None:
+            return self._json(200, self.server.locales.estado())
         coincide = RUTA_ANALISIS.match(ruta)
         if coincide:
             trabajo = self.server.gestor.consultar(coincide.group(1))
             if trabajo is not None:
                 return self._json(200, trabajo)
-        self._json(
-            404, _error("no existe esa ruta.", "solo hay tres archivos y la API.", "volver a la página principal.")
-        )
+        self._json(404, _error("no existe esa ruta.", "solo hay la página y la API.", "volver a la página principal."))
 
     # HEAD es GET sin cuerpo (RFC 9110; `_responder` no lo escribe): lo usan los verificadores de enlaces.
     do_HEAD = do_GET
@@ -257,6 +273,10 @@ class _Manejador(BaseHTTPRequestHandler):
         ruta = self._ruta_o_400()
         if ruta is None:
             return
+        if ruta == "/api/adjuntos" and self.server.adjuntos is not None:
+            return self._recibir_adjunto()
+        if ruta in ("/api/locales", "/api/locales/activar") and self.server.locales is not None:
+            return self._cambiar_locales(ruta)
         if ruta != "/api/analisis":
             self._descartar_cuerpo()
             return self._json(
@@ -294,24 +314,108 @@ class _Manejador(BaseHTTPRequestHandler):
                     "enviar una pregunta corta.",
                 ),
             )
-        pregunta = self._leer_pregunta(self.rfile.read(largo))
-        if pregunta is None:
+        pedido = self._leer_pedido(self.rfile.read(largo))
+        if pedido is None:
             return
+        pregunta, anterior = pedido
+        conversacion = self._conversacion(anterior)
         try:
-            id_ = self.server.gestor.iniciar(pregunta)
+            id_ = self.server.gestor.iniciar(pregunta, conversacion)
         except ErrorOcupado as error:
             return self._json(429, {"error": str(error)})
         except ValueError as error:
             return self._json(400, {"error": str(error)})
-        self._json(202, {"id": id_})
+        self._json(202, {"id": id_} if conversacion is None else {"id": id_, "conversacion": conversacion})
 
-    def _leer_pregunta(self, cuerpo: bytes) -> str | None:
+    def _cambiar_locales(self, ruta: str) -> None:
+        """POST /api/locales {"nombre": "..."} crea un local vacío y lo activa; /api/locales/activar {"id": "..."}."""
+        tipo = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        largo = self._largo_del_cuerpo()
+        if tipo != "application/json" or largo is None or largo > MAX_CUERPO_LOCALES:
+            self._descartar_cuerpo()
+            return self._json(
+                400,
+                _error(
+                    "el pedido debe ser un JSON corto.",
+                    "solo lleva el nombre o el id de un local.",
+                    "usar la lista de locales de la página.",
+                ),
+            )
+        try:
+            datos = json.loads(self.rfile.read(largo) or b"{}")
+        except (ValueError, RecursionError):
+            datos = None
+        if not isinstance(datos, dict):
+            return self._json(400, _error("el cuerpo no es un objeto JSON.", "no se pudo leer.", "enviar un objeto."))
+        try:
+            if ruta == "/api/locales":
+                nombre = datos.get("nombre")
+                return self._json(201, self.server.locales.crear(nombre if isinstance(nombre, str) else None))
+            return self._json(200, self.server.locales.activar(str(datos.get("id", ""))))
+        except ErrorDatos as error:
+            return self._json(409 if ruta == "/api/locales" else 404, {"error": str(error)})
+
+    def _recibir_adjunto(self) -> None:
+        """Un archivo crudo (`application/octet-stream`) con su nombre en `X-Nombre-Archivo` (codificado como URL)."""
+        tipo = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if tipo != "application/octet-stream":
+            self._descartar_cuerpo()
+            return self._json(
+                415,
+                _error(
+                    "un adjunto se envía como application/octet-stream.",
+                    "el archivo va crudo, sin envoltorio.",
+                    "usar el botón «Adjuntar» de la página.",
+                ),
+            )
+        largo = self._largo_del_cuerpo()
+        if largo is None or largo == 0 or largo > MAX_CSV_BYTES:
+            self._descartar_cuerpo()
+            return self._demasiado_grande(largo, MAX_CSV_BYTES)
+        # el comienzo dice qué es; el resto (un CSV de cientos de MB) va directo al disco, nunca entero a memoria
+        cabeza = self.rfile.read(min(largo, CABEZA_ADJUNTO_BYTES))
+        nombre = unquote(self.headers.get("X-Nombre-Archivo") or "", errors="replace")
+        try:
+            formato = reconocer_formato(cabeza)
+        except ErrorDatos as error:
+            self._descartar_cuerpo(len(cabeza))
+            return self._json(415, {"error": str(error)})
+        if largo > tope_de_bytes(formato):
+            self._descartar_cuerpo(len(cabeza))
+            return self._demasiado_grande(largo, tope_de_bytes(formato))
+        try:
+            adjunto = self.server.adjuntos.recibir(nombre, cabeza, self.rfile, largo - len(cabeza))
+        except ErrorDatos as error:
+            self.close_connection = True  # puede quedar parte del cuerpo sin leer
+            return self._json(429, {"error": str(error)})
+        self._json(202, adjunto)
+
+    def _demasiado_grande(self, largo: int | None, tope: int) -> None:
+        self._json(
+            413 if largo else 400,
+            _error(
+                "el adjunto está vacío, sin Content-Length o es demasiado grande.",
+                f"el tope es {tope // (1024 * 1024)} MB para este tipo de archivo.",
+                "adjuntar un archivo a la vez y más chico.",
+            ),
+        )
+
+    def _conversacion(self, anterior: object) -> str | None:
+        """El identificador de la conversación (None si la interfaz no conversa): uno que no tenga la forma de los
+        que reparte el servidor se descarta y empieza una conversación nueva."""
+        if not self.server.estado.get("conversacion"):
+            return None
+        if isinstance(anterior, str) and ID_DE_CONVERSACION.fullmatch(anterior):
+            return anterior
+        return secrets.token_hex(16)
+
+    def _leer_pedido(self, cuerpo: bytes) -> tuple[str, object] | None:
         try:
             datos = json.loads(cuerpo)
         except (ValueError, RecursionError):  # JSONDecodeError y UnicodeDecodeError son ValueError
             datos = None
         if isinstance(datos, dict) and isinstance(datos.get("pregunta"), str):
-            return datos["pregunta"]
+            return datos["pregunta"], datos.get("conversacion")
         self._json(
             400,
             _error(
@@ -381,6 +485,9 @@ def crear_servidor(
     tiempo_de_espera_s: float = TIEMPO_DE_ESPERA_S,
     max_conexiones: int = MAX_CONEXIONES,
     dominio_publico: str | None = None,
+    panorama: Callable[[], dict] | None = None,
+    adjuntos: Adjuntos | None = None,
+    locales=None,
 ) -> ThreadingHTTPServer:
     """Crea el servidor sin arrancarlo (`serve_forever` lo arranca). Con `puerto=0` el sistema elige uno libre.
 
@@ -392,6 +499,9 @@ def crear_servidor(
     servidor.gestor = gestor
     servidor.info_local = info_local
     servidor.estado = estado
+    servidor.panorama = panorama or (lambda: {"estado": "no_disponible"})
+    servidor.adjuntos = adjuntos
+    servidor.locales = locales  # `Locales` (estado, crear, activar), o None si la sesión tiene un solo local
     servidor.dominio_publico = dominio_publico
     servidor.carpeta_estatica = Path(carpeta_estatica) if carpeta_estatica else Path(__file__).parent / "estatico"
     return servidor

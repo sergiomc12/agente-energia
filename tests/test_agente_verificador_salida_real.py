@@ -73,6 +73,12 @@ def test_la_frase_de_ahorro_copiada_tal_cual_se_aprueba():
     assert _sin_respaldo(accion["frase_de_ahorro"], {"acciones": [accion]}) == []
 
 
+def test_una_frase_con_ahorro_anual_no_dice_a_la_vez_que_no_se_anualiza():
+    frase = _accion()["frase_de_ahorro"]
+    assert "al año con IGV" in frase and "periodo analizado" in frase
+    assert "no se anualiza" not in frase
+
+
 def test_el_error_real_se_marca_con_la_salida_real_de_priorizar_acciones():
     contenido = priorizar_acciones(contexto_demo())
     accion = next(a for a in contenido["acciones"] if a["ahorro_soles_evento"] and a["ahorro_soles_anio"])

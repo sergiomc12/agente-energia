@@ -35,7 +35,10 @@ _EPSILON_RELATIVO = 1e-9
 # escritas no son fuente,
 # porque un nombre como «Ahorro S/ 99999 al año» no puede dar respaldo. Sus campos numéricos sí valen.
 # `resumen_del_local` incluye monedas, nombres de archivo y avisos de carga que vienen de los recibos y del plano
-HERRAMIENTAS_CON_TEXTO_AJENO = frozenset({"topologia_del_local", "revision_de_recibos", "resumen_del_local"})
+# `resumen_de_recibos` es ese mismo resumen cuando los recibos se adjuntan a un local con mediciones.
+HERRAMIENTAS_CON_TEXTO_AJENO = frozenset(
+    {"topologia_del_local", "revision_de_recibos", "resumen_del_local", "resumen_de_recibos", "consultar_otro_local"}
+)
 # El alcance «evento» solo se exige a lo que se suma (dinero, energía): una potencia o un porcentaje no son
 # «del evento» ni «del mes» en el mismo sentido.
 FAMILIAS_ADITIVAS = frozenset({"soles", "dolares", "energia", "reactiva"})
@@ -258,8 +261,13 @@ def _hallazgos_graves_omitidos(texto: str, traza: Sequence) -> tuple[str, ...]:
     return tuple(p for p in graves if not _nombra(normalizado, p, todos))
 
 
-def verificar_cifras(texto: str, traza: Sequence, pregunta: str = "") -> ResultadoVerificacion:
-    """Comprueba cada cifra con unidad de `texto` contra lo que vieron las herramientas que terminaron bien."""
+def verificar_cifras(
+    texto: str, traza: Sequence, pregunta: str = "", exigir_graves: bool = True
+) -> ResultadoVerificacion:
+    """Comprueba cada cifra con unidad de `texto` contra lo que vieron las herramientas que terminaron bien.
+
+    `exigir_graves=False` es para una respuesta de conversación: contesta una pregunta, no es el informe del local,
+    así que no se le exige nombrar todos los hallazgos graves. Las cifras se comprueban igual."""
     if len(texto) > MAX_CHARS_INFORME:
         return ResultadoVerificacion(cifras=(), sin_respaldo=(), omitidos=(), demasiado_largo=True)
     fuentes = _fuentes_por_familia(traza, pregunta)
@@ -279,5 +287,5 @@ def verificar_cifras(texto: str, traza: Sequence, pregunta: str = "") -> Resulta
     return ResultadoVerificacion(
         cifras=tuple(cifras),
         sin_respaldo=tuple(c for c in cifras if not c.respaldada),
-        omitidos=_hallazgos_graves_omitidos(texto, traza),
+        omitidos=_hallazgos_graves_omitidos(texto, traza) if exigir_graves else (),
     )

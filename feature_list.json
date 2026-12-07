@@ -209,6 +209,28 @@
         "tests/test_recibos_seguridad.py",
         "tests/test_recibos_lectura_dudosa.py"
       ]
+    },
+    {
+      "id": "F19",
+      "titulo": "Base de datos del local (DuckDB): el CSV solo ingresa lecturas; la configuración y el plano quedan guardados y las cargas se agregan sin duplicar",
+      "prueba": [
+        "tests/test_base_de_datos.py"
+      ]
+    },
+    {
+      "id": "F20",
+      "titulo": "Comparar meses (por día, por franja y por submedidor, con la frase ya redactada), proyectar un mes con su rango y marcar días 30 % sobre el mes anterior",
+      "prueba": [
+        "tests/test_comparacion_y_pronostico.py"
+      ]
+    },
+    {
+      "id": "F21",
+      "titulo": "Preguntas libres con continuidad: conversación en la interfaz, mapa de medidores del unifilar, arranque desde la base y cálculos lentos hechos de antemano",
+      "prueba": [
+        "tests/test_conversacion.py",
+        "tests/test_web_arranque_con_base.py"
+      ]
     }
   ]
 }

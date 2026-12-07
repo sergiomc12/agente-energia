@@ -4,7 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Agente de eficiencia energética</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/estilos.css">
+  <link rel="stylesheet" href="/panorama.css">
+  <link rel="stylesheet" href="/adjuntos.css">
+  <link rel="stylesheet" href="/tema.css">
+  <link rel="stylesheet" href="/locales.css">
 </head>
 <body>
   <header class="cabecera">
@@ -20,42 +25,122 @@
       <div><dt>Periodo</dt><dd id="ficha-periodo">…</dd></div>
       <div><dt>Puntos</dt><dd id="ficha-puntos">…</dd></div>
       <div><dt>Modelo</dt><dd id="ficha-modelo">…</dd></div>
+      <div class="ancha" id="ficha-principales-caja" hidden><dt>Medidores principales</dt><dd id="ficha-principales"></dd></div>
     </dl>
+    <div class="locales" id="locales" hidden>
+      <label class="solo-lectores" for="elegir-local">Local sobre el que conversas</label>
+      <select id="elegir-local"></select>
+      <button type="button" id="nuevo-local" class="nuevo-local" title="Crear otro local; los que ya están se conservan">+ Nuevo local</button>
+      <form id="form-nuevo-local" class="form-nuevo-local" autocomplete="off" hidden>
+        <label for="nombre-nuevo-local">Nombre del nuevo local</label>
+        <input id="nombre-nuevo-local" maxlength="60" placeholder="Por ejemplo: Sucursal Norte">
+        <div>
+          <button type="submit" class="crear-local">Crear</button>
+          <button type="button" id="cancelar-nuevo-local" class="secundario">Cancelar</button>
+        </div>
+      </form>
+    </div>
+    <button type="button" id="ver-panorama" class="ver-panorama" aria-controls="panorama" aria-expanded="false" hidden>Panorama del local</button>
   </header>
 
   <main class="pagina">
-    <section class="consulta" aria-labelledby="titulo-consulta">
-      <h2 id="titulo-consulta" class="etiqueta">Pregunta</h2>
-      <form id="formulario" autocomplete="off">
-        <label class="solo-lectores" for="pregunta">Escribe tu pregunta sobre el local</label>
-        <textarea id="pregunta" rows="2" maxlength="2000" placeholder="¿Dónde puedo ahorrar más energía en este local?"></textarea>
-        <div class="acciones">
-          <ul id="sugeridas" class="sugeridas" aria-label="Preguntas sugeridas"></ul>
-          <button type="submit" id="enviar">Analizar<span class="atajo"> Ctrl+Enter</span></button>
+    <section class="panorama" id="panorama" aria-labelledby="titulo-panorama" hidden>
+      <header class="panorama-cabecera">
+        <h2 id="titulo-panorama">Así está tu local</h2>
+        <p>Sale de las mismas herramientas del agente, sin el modelo. Pulsa un hallazgo, un tablero o un mes para preguntar.</p>
+        <button type="button" id="cerrar-panorama" class="secundario">Cerrar ✕</button>
+      </header>
+      <p class="panorama-dato" aria-hidden="true"><span>Medidores del local</span><strong id="dato-puntos">…</strong><span>con datos en el periodo</span></p>
+      <p class="panorama-espera" id="panorama-espera" role="status">Leyendo las mediciones del local…</p>
+      <div id="panorama-contenido" hidden>
+        <ul class="hallazgos" id="hallazgos"></ul>
+        <div class="tableros">
+          <section class="plano" aria-labelledby="titulo-plano">
+            <header class="plano-cabecera">
+              <h3 id="titulo-plano">Unifilar en vivo</h3>
+              <div class="meses" id="meses" role="group" aria-label="Mes que muestra el unifilar"></div>
+            </header>
+            <div class="plano-lienzo" id="unifilar"></div>
+            <ul class="leyenda-plano">
+              <li class="l-flujo">Grosor: energía del mes</li>
+              <li class="l-grave">Medición que no cuadra</li>
+              <li class="l-aviso">Consumo fuera de lo normal</li>
+            </ul>
+            <div class="fuera" id="fuera-del-plano" hidden></div>
+            <div class="del-plano" id="del-plano" hidden></div>
+          </section>
+          <div class="lateral">
+          <section class="detalle" id="detalle-medidor" aria-live="polite" aria-label="Detalle del medidor elegido"></section>
+          <section class="consumo" aria-labelledby="titulo-consumo">
+            <h3 id="titulo-consumo">Consumo por mes <span>kWh</span></h3>
+            <ul class="leyenda" id="leyenda"></ul>
+            <div class="grafico" id="grafico-mensual"></div>
+            <p class="nota-grafico" id="nota-grafico"></p>
+            <details class="tabla-datos"><summary>Ver como tabla</summary><div id="tabla-mensual"></div></details>
+          </section>
+          </div>
         </div>
-      </form>
+      </div>
     </section>
 
-    <ol class="progreso" id="progreso" aria-live="polite" hidden>
-      <li data-fase="consultando">Consultando los datos</li>
-      <li data-fase="verificando">Verificando las cifras</li>
-      <li data-fase="revisando">Revisión independiente</li>
-      <li data-fase="corrigiendo" class="opcional">Corrigiendo</li>
-      <li data-fase="listo">Listo</li>
-    </ol>
-    <p class="mensaje-error" id="error" role="alert" hidden></p>
+    <div class="panel-derecho">
+    <section class="bienvenida" aria-labelledby="titulo-consulta">
+      <span class="avatar" aria-hidden="true">kWh</span>
+      <div class="burbuja">
+        <p class="panel-antetitulo">Tu analista de energía</p>
+        <h2 id="titulo-consulta">Hola, conversemos sobre tu consumo</h2>
+        <p>Pregúntame en tus palabras: cuánto consumes, por qué subió un mes, qué está fallando o dónde puedes ahorrar.
+          Cada cifra que te dé sale de las mediciones y puedes ver de dónde viene.</p>
+        <p class="si-adjuntos">¿Tienes tu plano unifilar (.dwg o .dxf) o tus recibos de luz (.pdf)? Adjúntalos con el
+          botón «Adjuntar» y los leo. Si además tienes las mediciones de tus medidores (.csv), también sirven.</p>
+      </div>
+    </section>
+    <details class="mapa" id="mapa" hidden>
+      <summary>Mapa de medidores <span class="mapa-origen" id="mapa-origen"></span></summary>
+      <ul class="arbol" id="mapa-arbol"></ul>
+    </details>
+
+    <div class="zona-consulta">
+      <section class="consulta" aria-label="Escribe tu pregunta">
+        <form id="formulario" autocomplete="off">
+          <label class="solo-lectores" for="pregunta">Escribe tu pregunta sobre el local</label>
+          <textarea id="pregunta" rows="2" maxlength="2000" placeholder="¿Dónde puedo ahorrar más energía en este local?"></textarea>
+          <div class="acciones">
+            <ul id="sugeridas" class="sugeridas" aria-label="Preguntas sugeridas"></ul>
+            <div class="botones">
+              <button type="button" id="adjuntar" class="secundario adjuntar" hidden title="Adjuntar el plano unifilar (.dwg o .dxf), recibos de luz (.pdf) o mediciones (.csv, opcional)">Adjuntar</button>
+              <input type="file" id="archivos" class="solo-lectores" accept=".dwg,.dxf,.pdf,.csv" multiple tabindex="-1" aria-hidden="true">
+              <button type="button" id="nueva" class="secundario" hidden>Nueva conversación</button>
+              <button type="submit" id="enviar"><span id="enviar-texto">Analizar</span><span class="atajo" id="atajo"> Ctrl+Enter</span></button>
+            </div>
+          </div>
+        </form>
+        <ul id="lista-adjuntos" class="lista-adjuntos" aria-label="Archivos adjuntos" aria-live="polite" hidden></ul>
+        <p class="soltar-aqui" id="soltar-aqui" hidden>Suelta aquí el plano (.dwg, .dxf), los recibos (.pdf) o las mediciones (.csv)</p>
+      </section>
+
+      <ol class="progreso" id="progreso" aria-live="polite" hidden>
+        <li data-fase="consultando">Consultando los datos</li>
+        <li data-fase="verificando">Verificando las cifras</li>
+        <li data-fase="revisando">Revisión independiente</li>
+        <li data-fase="corrigiendo" class="opcional">Corrigiendo</li>
+        <li data-fase="listo">Listo</li>
+      </ol>
+      <p class="mensaje-error" id="error" role="alert" hidden></p>
+    </div>
 
     <div class="cuerpo" id="cuerpo" hidden>
       <article class="informe" aria-labelledby="titulo-informe">
         <header class="informe-cabecera">
           <h2 id="titulo-informe" class="etiqueta">Informe</h2>
-          <p class="sello" id="sello" hidden></p>
+          <div class="informe-botones">
+            <button type="button" id="ver-evidencia" class="secundario" aria-expanded="false" aria-controls="panel-evidencia">Ver evidencia</button>
+          </div>
         </header>
-        <div id="informe-texto" class="informe-texto"></div>
-        <p class="pie-informe" id="pie-informe" hidden></p>
+        <div id="hilo" class="hilo" aria-live="polite"></div>
       </article>
 
-      <aside class="evidencia" aria-labelledby="titulo-evidencia">
+      <aside class="evidencia" id="panel-evidencia" aria-labelledby="titulo-evidencia">
         <h2 id="titulo-evidencia" class="etiqueta">Evidencia</h2>
         <section aria-labelledby="t-herramientas">
           <h3 id="t-herramientas">Herramientas consultadas <span class="cuenta" id="cuenta-pasos"></span></h3>
@@ -79,8 +164,12 @@
         </section>
       </aside>
     </div>
+    </div>
   </main>
 
   <script src="/app.js"></script>
+  <script src="/panorama.js"></script>
+  <script src="/adjuntos.js"></script>
+  <script src="/locales.js"></script>
 </body>
 </html>

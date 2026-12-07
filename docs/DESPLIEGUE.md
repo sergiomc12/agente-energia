@@ -2,7 +2,8 @@
 
 La demostración de <https://energia.racinghorse.net> corre en una máquina virtual Linux **sin GPU**. No hay modelo de
 lenguaje allí: se reproduce lo que Qwen3.5-9B respondió de verdad a las tres preguntas sugeridas
-(`demo/grabacion.json`). Lo que corre en vivo en la máquina son las herramientas y el verificador de cifras, sobre los
+(`demo/grabacion.json`) y, en `/recibos`, a las cuatro del modo sin mediciones (`demo/grabacion_recibos.json`, ver más
+abajo). Lo que corre en vivo en la máquina son las herramientas y el verificador de cifras, sobre los
 datos sintéticos de la demo. Si una cifra grabada ya no tuviera respaldo en una herramienta, se marcaría igual que con el
 modelo real.
 
@@ -15,6 +16,8 @@ Una pregunta que no está grabada da un mensaje claro y no inventa nada. Nunca s
 ```powershell
 # 1) Con un modelo real en marcha (AGENTE_LLM_URL / AGENTE_LLM_MODELO), una sola vez: guarda cada respuesta del modelo
 python -m agente_energia.web --demo --grabar demo/grabacion.json
+
+# (igual para el modo sin mediciones: --demo-recibos --grabar demo/grabacion_recibos.json)
 
 # 2) Sin modelo ni GPU, en cualquier máquina
 python -m agente_energia.web --demo --repetir demo/grabacion.json --retardo-demo 1.5
@@ -136,6 +139,46 @@ server {
 }
 ```
 
+## Segundo modo: solo recibos y plano (`/recibos`)
+
+El modo sin mediciones tiene su propia grabación (`demo/grabacion_recibos.json`, las cuatro preguntas sugeridas de ese
+modo) y corre como **un segundo servicio** en el mismo dominio. No cabe en un subdirectorio, porque la interfaz usa rutas
+absolutas (`/api/...`, `/app.js`), y no hacía falta otro subdominio: nginx elige el servicio por una cookie.
+
+```ini
+# energia-recibos.service: igual que energia.service salvo esta línea (puerto 8096)
+ExecStart=/opt/energia/venv/bin/python -m agente_energia.web --demo-recibos --repetir /opt/energia/app/demo/grabacion_recibos.json --retardo-demo 1.5 --puerto 8096 --dominio-publico energia.racinghorse.net
+```
+
+```nginx
+# a nivel http, junto a limit_req_zone: una cookie desconocida o ausente cae en la demo con CSV
+upstream energia_csv     { server 127.0.0.1:8095; }
+upstream energia_recibos { server 127.0.0.1:8096; }
+map $cookie_energia_modo $energia_up {
+    default  energia_csv;
+    recibos  energia_recibos;
+}
+
+# en el server 443, antes de /api/analisis: la entrada a cada modo fija o borra la cookie y vuelve a la portada
+location = /recibos {
+    limit_req zone=energia_web burst=30 nodelay;
+    add_header Set-Cookie "energia_modo=recibos; Path=/; Max-Age=86400; Secure; HttpOnly; SameSite=Lax" always;
+    # ...mismos add_header de seguridad que /archivos/, más Cache-Control no-store
+    return 302 /;
+}
+location = /csv {                      # igual, con la cookie vacía y Max-Age=0
+    limit_req zone=energia_web burst=30 nodelay;
+    add_header Set-Cookie "energia_modo=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax" always;
+    return 302 /;
+}
+
+# y en /api/analisis y en /, el destino pasa a ser la variable:
+proxy_pass http://$energia_up;
+```
+
+La cookie solo puede elegir entre esos dos destinos fijos; cualquier otro valor va a la demo con CSV. El modo de recibos
+construye su plano sintético con `ezdxf`, que hay que instalar en el entorno de la máquina (`pip install "ezdxf>=1.3"`).
+
 ## Qué se comprobó en producción
 
 - HTTPS válido y `http` redirige a `https`.
@@ -143,6 +186,8 @@ server {
   «Verificado» con 22 cifras respaldadas, la segunda «Con reparos» (el revisor independiente da 0 en cifras trazables y
   explica por qué) y la tercera «Verificado» con 3 cifras.
 - Un clic desde otra web llega a la página (200); la API sigue cerrada a otras webs (403).
+- El modo `/recibos` aprueba sus cuatro preguntas sugeridas, todas con cifras respaldadas por una herramienta (11, 11, 9 y
+  10) y sin huecos de plantilla; sin cookie, el dominio sigue sirviendo la demo con CSV.
 - Reiniciar el servicio justo después de recibir tráfico arranca a la primera (`SO_REUSEADDR` en POSIX; sin él, los
   sockets en `TIME_WAIT` del proceso anterior bloquean el puerto hasta un minuto).
 

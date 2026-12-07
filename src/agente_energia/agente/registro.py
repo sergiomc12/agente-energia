@@ -64,6 +64,10 @@ class Registro:
     def nombres(self) -> list[str]:
         return list(self._herramientas)
 
+    @property
+    def herramientas(self) -> tuple[Herramienta, ...]:
+        return tuple(self._herramientas.values())
+
     def esquemas(self) -> list[dict]:
         return [
             {

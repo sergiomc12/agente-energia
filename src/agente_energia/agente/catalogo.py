@@ -11,26 +11,34 @@ from collections.abc import Callable
 import pandas as pd
 
 from agente_energia.agente.catalogo_acciones import (
+    CLAVE_INCONSISTENCIAS,
     TIPOS_DE_ANOMALIA,
     analizar_reactiva,
     detectar_anomalias,
+    inconsistencias_entre_medidores,
     priorizar_acciones,
     tiene_reactiva,
+)
+from agente_energia.agente.catalogo_comparacion import (
+    PARAMETRO_MES,
+    herramientas_de_comparacion,
+    medidores_principales,
 )
 from agente_energia.agente.catalogo_recibos import crear_registro_recibos, resumen_de_recibos
 from agente_energia.agente.catalogo_unifilar import topologia_del_local
 from agente_energia.agente.contexto import ContextoLocal
 from agente_energia.agente.contexto_recibos import ContextoRecibos
 from agente_energia.agente.registro import Herramienta, Registro
-from agente_energia.agente.salidas import en_cache, exigir_punto, hallazgo_a_dict, num
+from agente_energia.agente.salidas import en_cache, exigir_punto, hallazgo_a_dict, num, una_linea
 from agente_energia.errores import ErrorDatos
+from agente_energia.formato import numero_es
 from agente_energia.herramientas.calidad import (
     hallazgos_fase_muerta,
     hallazgos_p_kva,
     puntos_no_determinables,
     resumen_huecos,
 )
-from agente_energia.herramientas.conciliacion import conciliar, estimar_ganancia_padre
+from agente_energia.herramientas.conciliacion import GananciaPadre, conciliar, estimar_ganancia_padre
 from agente_energia.herramientas.energia import (
     demanda_maxima,
     energia_hp_hfp,
@@ -84,6 +92,7 @@ def resumen_del_local(contexto: ContextoLocal | ContextoRecibos) -> dict:
                 "confianza_unidades": unidades.confianza if unidades else "no_determinable",
             }
         )
+    principales, total = medidores_principales(contexto)
     # lo que no debe perderse si el resultado se recorta (advertencias y calidad de la carga) va antes de la lista
     return {
         "nombre": contexto.nombre,
@@ -94,6 +103,8 @@ def resumen_del_local(contexto: ContextoLocal | ContextoRecibos) -> dict:
         },
         "cadencia_min": num(reporte.cadencia_min, 2),
         "n_puntos": len(puntos),
+        "medidores_principales": principales,
+        "total_del_local_es": total,
         "advertencias": list(reporte.advertencias[:MAX_ADVERTENCIAS]),
         "carga": {
             "filas_utiles": reporte.filas_utiles,
@@ -169,8 +180,9 @@ def _fila_mensual(mes, kwh, fila, dias: pd.Series) -> dict:
 def _energia_mensual(contexto: ContextoLocal, punto: str | None = None) -> dict:
     energia = _energia_mensual_total(contexto)
     if punto is None:
+        # la unidad va en el nombre de la clave: el verificador no puede usar cifras de una clave sin unidad
         meses = [
-            {"mes": str(mes), "por_punto": {str(p): num(v) for p, v in fila.items()}}
+            {"mes": str(mes), "kwh_por_punto": {str(p): num(v) for p, v in fila.items()}}
             for mes, fila in energia.iterrows()
         ]
         return {"unidad": "kWh", "meses": meses, "nota": NOTA_NO_SUMAR}
@@ -225,7 +237,13 @@ def _huecos_relevantes(contexto: ContextoLocal) -> list[dict]:
 
 
 def _calidad_de_datos(contexto: ContextoLocal) -> dict:
+    return en_cache(contexto, "calidad_de_datos", lambda: _calcular_calidad(contexto))
+
+
+def _calcular_calidad(contexto: ContextoLocal) -> dict:
+    cruzadas = inconsistencias_entre_medidores(contexto)
     return {
+        **({CLAVE_INCONSISTENCIAS: cruzadas} if cruzadas else {}),
         "lecturas_imposibles": [hallazgo_a_dict(h) for h in hallazgos_p_kva(contexto.df)],
         "fases_muertas": [hallazgo_a_dict(h) for h in hallazgos_fase_muerta(contexto.df)],
         "puntos_no_determinables": puntos_no_determinables(contexto.df),
@@ -235,6 +253,25 @@ def _calidad_de_datos(contexto: ContextoLocal) -> dict:
 
 
 # --- jerarquía y factura -------------------------------------------------------------------------------------
+
+
+def _conclusion_calibracion(padre: str, g: GananciaPadre) -> str:
+    """Escrita por el código: el modelo llegó a deducir de la ganancia que se estaba pagando de menos."""
+    nombre = f"«{una_linea(padre)}»"
+    if g.interpretacion == "padre_subestima":
+        return (
+            f"{nombre} marca de menos: cuando sus submedidores suben o bajan 100 kWh, él solo registra unos "
+            f"{numero_es(100 * g.ganancia, 0)}. Hipótesis a revisar en campo: su transformador de corriente o la "
+            "programación del medidor. Si la factura sale de otro medidor, esto no cambia lo que se paga; lo que "
+            "queda mal es el seguimiento del consumo con este medidor."
+        )
+    frases = {
+        "consistente": f"{nombre} mide en línea con sus submedidores.",
+        "padre_mayor_que_hijos": (
+            f"{nombre} se mueve más de lo que explican sus submedidores: puede haber carga sin submedidor."
+        ),
+    }
+    return frases.get(g.interpretacion, f"Con estos datos no se puede decir si {nombre} mide bien.")
 
 
 def _calibracion_del_medidor_padre(contexto: ContextoLocal, padre: str) -> dict:
@@ -247,10 +284,12 @@ def _calibracion_del_medidor_padre(contexto: ContextoLocal, padre: str) -> dict:
     hijos = list(contexto.jerarquia[padre])
     g = estimar_ganancia_padre(contexto.df, padre, hijos)
     return {
+        "conclusion": _conclusion_calibracion(padre, g),
         "padre": padre,
         "hijos": hijos,
         "interpretacion": g.interpretacion,
         "ganancia": num(g.ganancia, 2),
+        "el_general_capta_pct": num(100 * g.ganancia, 0),
         "error_estandar": num(g.error_estandar, 3),
         "r2": num(g.r2, 2),
         "n_dias": g.n_dias,
@@ -365,10 +404,15 @@ def _herramientas_de_hallazgos(contexto: ContextoLocal) -> list[Herramienta]:
         Herramienta(
             "detectar_anomalias",
             "Anomalías de consumo de cada punto contra su propia base: consumo fuera de horario, picos en hora punta, "
-            "contador que no avanza y tramos de días con consumo distinto del normal. Con `tipo` o `punto` se filtra.",
+            "contador que no avanza y tramos de días con consumo distinto del normal. Con `tipo`, `punto` o `mes` se "
+            "filtra.",
             {
                 "type": "object",
-                "properties": {"tipo": {"type": "string", "enum": list(TIPOS_DE_ANOMALIA)}, "punto": PARAMETRO_PUNTO},
+                "properties": {
+                    "tipo": {"type": "string", "enum": list(TIPOS_DE_ANOMALIA)},
+                    "punto": PARAMETRO_PUNTO,
+                    "mes": PARAMETRO_MES,
+                },
             },
             _con_contexto(detectar_anomalias, contexto),
         )
@@ -403,7 +447,11 @@ def crear_registro(contexto: ContextoLocal | ContextoRecibos) -> Registro:
     """
     if isinstance(contexto, ContextoRecibos):
         return crear_registro_recibos(contexto)
-    herramientas = [*_herramientas_base(contexto), *_herramientas_de_hallazgos(contexto)]
+    herramientas = [
+        *_herramientas_base(contexto),
+        *_herramientas_de_hallazgos(contexto),
+        *herramientas_de_comparacion(contexto),
+    ]
     if contexto.jerarquia:
         herramientas.append(
             Herramienta(

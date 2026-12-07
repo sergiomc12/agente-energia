@@ -27,9 +27,10 @@ POTENCIA_DE_CADA_CONTADOR = {
     "kvarh_adelante": "kvar",
     "kvarh_atras": "kvar",
 }
-# Feriados nacionales de lunes a sábado entre abril y setiembre de 2026. Los de 2026-07-23 y 2026-08-06
-# se confirmaron porque, al tratarlos como fuera de punta, la energía en punta de la factura cuadra.
+# Feriados nacionales de 2026 que caen de lunes a sábado (los de domingo ya van fuera de punta). Los de 2026-07-23 y
+# 2026-08-06 se confirmaron porque, al tratarlos como fuera de punta, la energía en punta de la factura cuadra.
 FERIADOS_2026 = (
+    "2026-01-01",
     "2026-04-02",
     "2026-04-03",
     "2026-05-01",
@@ -38,6 +39,10 @@ FERIADOS_2026 = (
     "2026-07-28",
     "2026-07-29",
     "2026-08-06",
+    "2026-10-08",
+    "2026-12-08",
+    "2026-12-09",
+    "2026-12-25",
 )
 
 

@@ -1,12 +1,14 @@
 "use strict";
-/* Interfaz del agente: inicia un análisis, muestra el avance en vivo y enlaza cada cifra del informe con su evidencia.
-   Todo el texto del modelo se inserta como texto (nunca como HTML): la página no puede ejecutar lo que el modelo escriba. */
+/* Interfaz del agente: conversa sobre el local (o produce su informe), muestra el avance en vivo y enlaza cada cifra de
+   la respuesta con su evidencia. Todo el texto del modelo se inserta como texto (nunca como HTML): la página no puede
+   ejecutar lo que el modelo escriba. */
 
 const $ = (id) => document.getElementById(id);
 const ESPERA_CONSULTA_MS = 700;
 const FASES = ["consultando", "verificando", "revisando", "corrigiendo", "listo"];
 const NOMBRES = {
   resumen_del_local: "Resumen del local",
+  consultar_otro_local: "Consulta a otro local",
   energia_mensual: "Energía mensual",
   demanda_maxima: "Demanda máxima",
   calidad_de_datos: "Calidad de los datos",
@@ -20,6 +22,9 @@ const NOMBRES = {
   anomalias_mensuales: "Anomalías mensuales",
   revision_de_recibos: "Revisión de recibos",
   contraste_con_el_plano: "Contraste con el plano",
+  comparar_meses: "Comparación de meses",
+  proyectar_consumo: "Proyección de consumo",
+  dias_sobre_la_base: "Días sobre lo normal",
 };
 const CRITERIOS = {
   cifras_trazables: "Cifras trazables",
@@ -54,7 +59,36 @@ const nombreDe = (herramienta) => {
 const formatoSegundos = (s) => (s < 1 ? `${Math.round(s * 1000)} ms` : `${s.toFixed(1)} s`);
 const entero = (n) => new Intl.NumberFormat("es-PE").format(n);
 
-/* ---------- ficha y preguntas sugeridas ---------- */
+let enConversacion = false;
+let conversacion = null; // identificador que reparte el servidor
+const tarjetas = new Map(); // número de paso -> su tarjeta en el panel de evidencia
+
+/* ---------- ficha, mapa de medidores y preguntas sugeridas ---------- */
+
+function activarConversacion() {
+  enConversacion = true;
+  document.body.classList.add("chat");
+  $("titulo-informe").textContent = "Conversación";
+  $("enviar-texto").textContent = "Preguntar";
+  $("atajo").textContent = " Enter";
+  $("pregunta").placeholder = "Pregunta lo que quieras sobre el consumo de este local";
+}
+
+function ramaDe(punto, cuelga, vistos) {
+  const hijos = (Object.hasOwn(cuelga, punto) ? cuelga[punto] : []).filter((h) => !vistos.has(h));
+  hijos.forEach((h) => vistos.add(h));
+  return el("li", {}, el("span", { texto: punto }), hijos.length ? el("ul", {}, hijos.map((h) => ramaDe(h, cuelga, vistos))) : []);
+}
+
+function mostrarMapa(mapa) {
+  if (!mapa) return;
+  const vistos = new Set(mapa.principales);
+  $("mapa-arbol").replaceChildren(...mapa.principales.map((p) => ramaDe(p, mapa.cuelga, vistos)));
+  $("mapa-origen").textContent = mapa.origen ? `según el unifilar (${mapa.origen})` : "según la configuración del local";
+  $("mapa").hidden = false;
+  $("ficha-principales").textContent = mapa.principales.join(" · ");
+  $("ficha-principales-caja").hidden = false;
+}
 
 async function cargarFicha() {
   try {
@@ -63,7 +97,10 @@ async function cargarFicha() {
     const p = local.periodo;
     $("ficha-periodo").textContent = p ? `${p.desde.slice(0, 10)} a ${p.hasta.slice(0, 10)} (${p.dias} días)` : "—";
     $("ficha-puntos").textContent = local.n_puntos ?? "—";
+    if ($("dato-puntos")) $("dato-puntos").textContent = local.n_puntos ?? "—";
     $("ficha-modelo").textContent = estado.modelo + (estado.revisor ? " + revisor" : " (sin revisor)");
+    if (estado.conversacion) activarConversacion();
+    mostrarMapa(local.mapa);
     for (const pregunta of estado.preguntas_sugeridas || []) {
       const boton = el("button", { type: "button", texto: pregunta });
       boton.addEventListener("click", () => { $("pregunta").value = pregunta; $("pregunta").focus(); });
@@ -96,7 +133,7 @@ function tarjetaDePaso(paso) {
     : el("p", { clase: "error", texto: paso.error });
   return el(
     "li",
-    { clase, id: `paso-${paso.indice}` },
+    { clase },
     el(
       "details",
       {},
@@ -107,11 +144,27 @@ function tarjetaDePaso(paso) {
   );
 }
 
-function mostrarPasos(pasos) {
+function mostrarPasos(turno, pasos) {
   const lista = $("pasos");
-  for (const paso of pasos.slice(lista.children.length)) lista.append(tarjetaDePaso(paso));
-  $("cuenta-pasos").textContent = pasos.length ? `(${pasos.length})` : "";
+  for (const paso of pasos.slice(turno.pasos)) {
+    const tarjeta = tarjetaDePaso(paso);
+    tarjetas.set(paso.indice, tarjeta);
+    lista.append(tarjeta);
+  }
+  turno.pasos = pasos.length;
+  $("cuenta-pasos").textContent = lista.children.length ? `(${lista.children.length})` : "";
 }
+
+/* ---------- evidencia plegable ---------- */
+
+// Cerrada por defecto para que la respuesta tenga todo el ancho; se abre con el botón o pulsando una cifra.
+function mostrarEvidencia(abierta) {
+  document.body.classList.toggle("evidencia-abierta", abierta);
+  $("ver-evidencia").setAttribute("aria-expanded", String(abierta));
+  $("ver-evidencia").textContent = abierta ? "Ocultar evidencia" : "Ver evidencia";
+}
+
+$("ver-evidencia").addEventListener("click", () => mostrarEvidencia(!document.body.classList.contains("evidencia-abierta")));
 
 /* ---------- informe con cifras enlazadas ---------- */
 
@@ -127,14 +180,14 @@ function nodoDeCifra(texto, cifra) {
   const etiqueta = respaldada ? (cifra.paso ? String(cifra.paso) : "P") : "!";
   const ayuda = respaldada ? `Respaldada por: ${cifra.fuente}` : "Sin respaldo en ninguna herramienta";
   const nodo = el("span", { clase: respaldada ? "cifra" : "cifra sin-respaldo", title: ayuda, tabindex: "0", "data-paso": cifra.paso ?? "" }, texto, el("sup", { texto: etiqueta }));
-  const paso = cifra.paso ? $(`paso-${cifra.paso}`) : null;
+  const paso = cifra.paso ? tarjetas.get(cifra.paso) : null;
   if (paso) {
     const resaltar = (si) => { nodo.classList.toggle("resaltada", si); paso.classList.toggle("resaltado", si); };
     nodo.addEventListener("mouseenter", () => resaltar(true));
     nodo.addEventListener("mouseleave", () => resaltar(false));
     nodo.addEventListener("focus", () => resaltar(true));
     nodo.addEventListener("blur", () => resaltar(false));
-    nodo.addEventListener("click", () => { paso.querySelector("details").open = true; paso.scrollIntoView({ behavior: "smooth", block: "center" }); });
+    nodo.addEventListener("click", () => { mostrarEvidencia(true); paso.querySelector("details").open = true; paso.scrollIntoView({ behavior: "smooth", block: "center" }); });
   }
   return nodo;
 }
@@ -205,16 +258,15 @@ function itemDeLista(item, cifras, expresion) {
   return el("li", {}, hijos);
 }
 
-function mostrarInforme(texto, cifras) {
+function mostrarInforme(contenedor, texto, cifras) {
   const expresion = expresionDeCifras(cifras);
-  const contenedor = $("informe-texto");
   contenedor.replaceChildren();
   for (const b of bloquesDe(texto)) {
     if (b.tipo === "h") contenedor.append(el("h3", {}, enLinea(b.texto, cifras, expresion)));
     else if (b.tipo === "p") contenedor.append(el("p", {}, enLinea(b.texto, cifras, expresion)));
     else contenedor.append(el(b.tipo, {}, b.items.map((i) => itemDeLista(i, cifras, expresion))));
   }
-  if (!texto.trim()) contenedor.append(el("p", { texto: "El agente no produjo un informe." }));
+  if (!texto.trim()) contenedor.append(el("p", { texto: "El agente no produjo una respuesta." }));
 }
 
 /* ---------- panel de evidencia ---------- */
@@ -226,11 +278,11 @@ function mostrarVerificacion(v) {
   contenedor.replaceChildren();
   const resumen = total
     ? `${buenas} de ${total} cifras respaldadas por una herramienta`
-    : "El informe no trae cifras con unidad: no hay nada que verificar";
+    : "La respuesta no trae cifras con unidad: no hay nada que verificar";
   contenedor.append(el("p", { clase: `resumen-verificacion ${v.aprobado ? "ok" : "mal"}`, texto: resumen }));
   if (total) contenedor.append(el("ul", { clase: "lista-cifras" }, v.cifras.map((c) => el("li", { clase: c.respaldada ? "" : "mal", texto: c.texto }))));
   if (v.omitidos.length) contenedor.append(el("p", { clase: "omitidos", texto: `Hallazgos graves sin mencionar: ${v.omitidos.join(", ")}` }));
-  if (v.demasiado_largo) contenedor.append(el("p", { clase: "omitidos", texto: "El informe es demasiado largo y no se pudo verificar." }));
+  if (v.demasiado_largo) contenedor.append(el("p", { clase: "omitidos", texto: "La respuesta es demasiado larga y no se pudo verificar." }));
   $("seccion-verificacion").hidden = false;
 }
 
@@ -254,12 +306,19 @@ function mostrarCosto(c, correcciones) {
   $("seccion-costo").hidden = false;
 }
 
-function mostrarResultado(r) {
-  mostrarInforme(r.texto, r.verificacion.cifras);
-  const sello = $("sello");
-  sello.hidden = false;
-  sello.className = `sello ${r.aprobado ? "aprobado" : "reparos"}`;
-  sello.textContent = r.aprobado ? "Verificado" : "Con reparos";
+function pieDelTurno(r) {
+  const cifras = r.verificacion.cifras;
+  const buenas = cifras.filter((c) => c.respaldada).length;
+  const detalle = cifras.length ? `${buenas} de ${cifras.length} cifras respaldadas` : "sin cifras que verificar";
+  const sello = r.aprobado && !cifras.length
+    ? []
+    : [el("p", { clase: `sello ${r.aprobado ? "aprobado" : "reparos"}`, texto: r.aprobado ? "Verificado" : "Con reparos" })];
+  return [...sello, el("span", { texto: `${detalle} · ${r.costo.segundos} s` })];
+}
+
+function mostrarResultado(turno, r) {
+  mostrarInforme(turno.texto, r.texto, r.verificacion.cifras);
+  turno.pie.replaceChildren(...pieDelTurno(r));
   mostrarVerificacion(r.verificacion);
   mostrarRevisor(r.veredicto);
   $("avisos").replaceChildren(...r.advertencias.map((a) => el("li", { texto: a })));
@@ -267,7 +326,7 @@ function mostrarResultado(r) {
   mostrarCosto(r.costo, r.correcciones);
 }
 
-/* ---------- ciclo de un análisis ---------- */
+/* ---------- ciclo de una pregunta ---------- */
 
 function mostrarError(mensaje) {
   const caja = $("error");
@@ -275,47 +334,100 @@ function mostrarError(mensaje) {
   caja.hidden = false;
 }
 
-function reiniciarPantalla() {
-  $("error").hidden = true;
+const SECCIONES_DEL_RESULTADO = ["seccion-verificacion", "seccion-revisor", "seccion-avisos", "seccion-costo"];
+
+function limpiar() {
+  tarjetas.clear();
+  $("hilo").replaceChildren();
   $("pasos").replaceChildren();
   $("cuenta-pasos").textContent = "";
-  $("informe-texto").replaceChildren(el("p", { clase: "espera", texto: "Analizando… el informe aparece cuando termina la verificación de cifras." }));
+  for (const id of SECCIONES_DEL_RESULTADO) $(id).hidden = true;
+}
+
+function nuevoTurno(pregunta) {
+  const texto = el("div", { clase: "informe-texto" }, el("p", { clase: "espera", texto: "Analizando… la respuesta aparece cuando termina la verificación de cifras." }));
+  const pie = el("div", { clase: "turno-pie" });
+  const nodo = el("section", { clase: "turno" }, el("p", { clase: "turno-pregunta", texto: pregunta }), texto, pie);
+  $("hilo").append(nodo);
+  return { nodo, texto, pie, pasos: 0 };
+}
+
+function prepararPantalla() {
+  $("error").hidden = true;
   for (const item of $("progreso").children) item.classList.remove("vista");
-  for (const id of ["sello", "seccion-verificacion", "seccion-revisor", "seccion-avisos", "seccion-costo"]) $(id).hidden = true;
+  for (const id of SECCIONES_DEL_RESULTADO) $(id).hidden = true;
   $("progreso").hidden = false;
   $("cuerpo").hidden = false;
   marcarFase("consultando", "en_curso");
 }
 
+function sinRespuesta(turno, pregunta, mensaje) {
+  mostrarError(mensaje);
+  turno.texto.replaceChildren(el("p", { clase: "espera", texto: "No se pudo responder esta pregunta." }));
+  if (enConversacion && !$("pregunta").value) $("pregunta").value = pregunta; // para reintentar sin volver a escribir
+}
+
 const esperar = (ms) => new Promise((resolver) => setTimeout(resolver, ms));
 
+async function seguir(id, turno, pregunta) {
+  for (;;) {
+    const trabajo = await api(`/api/analisis/${id}`);
+    mostrarPasos(turno, trabajo.pasos);
+    marcarFase(trabajo.fase, trabajo.estado);
+    if (trabajo.estado === "error") return sinRespuesta(turno, pregunta, trabajo.error);
+    if (trabajo.estado === "listo") return mostrarResultado(turno, trabajo.resultado);
+    await esperar(ESPERA_CONSULTA_MS);
+  }
+}
+
 async function analizar(pregunta) {
-  reiniciarPantalla();
+  if (!enConversacion) limpiar();
+  prepararPantalla();
+  const turno = nuevoTurno(pregunta);
   $("enviar").disabled = true;
+  $("nueva").disabled = true;
+  if (enConversacion) {
+    $("pregunta").value = "";
+    turno.nodo.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
   try {
-    const { id } = await api("/api/analisis", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pregunta }) });
-    for (;;) {
-      const trabajo = await api(`/api/analisis/${id}`);
-      mostrarPasos(trabajo.pasos);
-      marcarFase(trabajo.fase, trabajo.estado);
-      if (trabajo.estado === "error") { mostrarError(trabajo.error); $("cuerpo").hidden = !trabajo.pasos.length; break; }
-      if (trabajo.estado === "listo") { mostrarResultado(trabajo.resultado); break; }
-      await esperar(ESPERA_CONSULTA_MS);
-    }
+    const pedido = conversacion ? { pregunta, conversacion } : { pregunta };
+    const creado = await api("/api/analisis", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(pedido) });
+    conversacion = creado.conversacion || null;
+    await seguir(creado.id, turno, pregunta);
   } catch (error) {
-    mostrarError(error.message);
-    $("cuerpo").hidden = true;
+    sinRespuesta(turno, pregunta, error.message);
   } finally {
     $("enviar").disabled = false;
+    $("nueva").disabled = false;
+    $("nueva").hidden = !enConversacion;
+    if (enConversacion) {
+      $("progreso").hidden = true;
+      turno.nodo.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   }
 }
 
 $("formulario").addEventListener("submit", (evento) => {
   evento.preventDefault();
-  const pregunta = $("pregunta").value.trim() || $("pregunta").placeholder;
-  analizar(pregunta);
+  if ($("enviar").disabled) return;
+  const escrita = $("pregunta").value.trim();
+  const pregunta = escrita || (enConversacion ? "" : $("pregunta").placeholder);
+  if (pregunta) analizar(pregunta);
 });
 $("pregunta").addEventListener("keydown", (evento) => {
-  if (evento.key === "Enter" && (evento.ctrlKey || evento.metaKey)) $("formulario").requestSubmit();
+  if (evento.key !== "Enter" || evento.isComposing) return;
+  const conAtajo = evento.ctrlKey || evento.metaKey;
+  if (conAtajo || (enConversacion && !evento.shiftKey)) {
+    evento.preventDefault();
+    $("formulario").requestSubmit();
+  }
+});
+$("nueva").addEventListener("click", () => {
+  conversacion = null;
+  limpiar();
+  for (const id of ["cuerpo", "error", "progreso", "nueva"]) $(id).hidden = true;
+  $("pregunta").value = "";
+  $("pregunta").focus();
 });
 cargarFicha();

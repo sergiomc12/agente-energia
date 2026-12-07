@@ -4,8 +4,12 @@ import json
 
 import pytest
 
+from agente_energia.agente import catalogo
+from agente_energia.agente.bucle import PasoTraza
 from agente_energia.agente.catalogo import crear_registro
 from agente_energia.agente.contexto import ContextoLocal
+from agente_energia.agente.verificador import verificar_cifras
+from agente_energia.herramientas.conciliacion import GananciaPadre
 from agente_energia.sintetico.generador import ConfigSintetica, generar
 
 PADRE = "S1 General"
@@ -75,8 +79,17 @@ def test_energia_mensual_de_un_punto_con_reparto_en_punta(registro):
 
 def test_energia_mensual_de_todos_los_puntos_advierte_que_no_se_suman(registro):
     r = correr(registro, "energia_mensual")
-    assert set(r["meses"][0]["por_punto"]) == {"S1 General", "S1 Chiller", "S1 Alumbrado 1", "S1 Alumbrado 2"}
+    assert set(r["meses"][0]["kwh_por_punto"]) == {"S1 General", "S1 Chiller", "S1 Alumbrado 1", "S1 Alumbrado 2"}
     assert "sum" in r["nota"].lower()
+
+
+def test_las_cifras_mensuales_de_todos_los_puntos_respaldan_la_respuesta(registro):
+    """«¿Cuánto consumí en junio?» salía «sin respaldo»: la unidad iba en un campo aparte y no en la clave."""
+    r = registro.ejecutar("energia_mensual", {})
+    abril = r.contenido["meses"][0]["kwh_por_punto"]
+    paso = PasoTraza(1, "energia_mensual", {}, True, r.texto, r.contenido, 0.0)
+    respuesta = f"En abril «{PADRE}» consumió {abril[PADRE]:,.1f} kWh."
+    assert verificar_cifras(respuesta, [paso], exigir_graves=False).sin_respaldo == ()
 
 
 def test_energia_mensual_de_un_punto_inexistente_lista_los_validos(registro):
@@ -110,6 +123,29 @@ def test_calibracion_del_medidor_padre(registro):
     assert r["padre"] == PADRE and r["hijos"] == list(HIJOS)
     assert r["interpretacion"] in {"consistente", "padre_subestima", "padre_mayor_que_hijos", "no_determinable"}
     assert r["n_dias"] > 50 and "ganancia" in r
+
+
+@pytest.mark.parametrize(
+    ("interpretacion", "ganancia", "esperado"),
+    [
+        ("padre_subestima", 0.61, "marca de menos"),
+        ("consistente", 1.0, "en línea con sus submedidores"),
+        ("padre_mayor_que_hijos", 1.3, "carga sin submedidor"),
+        ("no_determinable", float("nan"), "no se puede decir"),
+    ],
+)
+def test_la_calibracion_trae_su_conclusion_escrita(interpretacion, ganancia, esperado):
+    resultado = GananciaPadre(ganancia, 0.05, 0.9, 60, float("nan"), interpretacion, "", 90.0)
+    texto = catalogo._conclusion_calibracion("General", resultado)
+    assert esperado in texto
+    if interpretacion == "padre_subestima":
+        assert "registra unos 61" in texto and "Si la factura sale de otro medidor" in texto
+
+
+def test_la_calibracion_da_el_porcentaje_con_su_unidad(registro):
+    r = correr(registro, "calibracion_del_medidor_padre", padre=PADRE)
+    assert list(r)[0] == "conclusion"
+    assert r["ganancia"] is None or r["el_general_capta_pct"] == pytest.approx(100 * r["ganancia"], abs=1)
 
 
 def test_calibracion_pide_un_padre_conocido(registro):

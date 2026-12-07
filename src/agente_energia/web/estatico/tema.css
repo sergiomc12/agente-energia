@@ -1,0 +1,268 @@
+/* Tema: el chat es la pantalla. Una columna central con el saludo del agente, la conversación y la barra de escribir
+   siempre abajo; el panorama del local (hallazgos, unifilar, consumo) se abre aparte, como un panel lateral.
+   Paleta turquesa y menta sobre blanco, texto gris pizarra. Va después de las demás hojas: solo cambia colores y
+   disposición, no la lógica de la página. */
+
+:root {
+  --turquesa: #1bb5c1;
+  --turquesa-oscuro: #0e8a94;
+  --turquesa-fondo: #e3f6f7;
+  --menta: #6fd8b2;
+  --menta-oscuro: #2c9d74;
+  --pizarra: #3c4a53;
+  --pizarra-suave: #6c7b84;
+  --lienzo: #f3f6f7;
+  --blanco: #ffffff;
+  --sombra-flotante: 0 10px 28px rgba(31, 52, 61, .14), 0 2px 6px rgba(31, 52, 61, .08);
+  --ancho-chat: 860px;
+
+  /* las variables de las otras hojas, con la paleta nueva */
+  --papel: var(--lienzo);
+  --papel-2: #e4ebee;
+  --hoja: var(--blanco);
+  --tinta: var(--pizarra);
+  --tinta-suave: var(--pizarra-suave);
+  --regla: #d6e0e4;
+  --ambar: var(--turquesa-oscuro);
+  --ambar-fondo: var(--turquesa-fondo);
+  --verde: var(--menta-oscuro);
+  --verde-fondo: #e2f7ee;
+  --rojo: #c0392b;
+  --rojo-fondo: #fbe5e2;
+  --sans: "Poppins", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --serif: var(--sans);
+  --radio: 10px;
+
+  /* el unifilar: pizarra profunda con flujo turquesa */
+  --noche: #1f2e35;
+  --noche-2: #283b43;
+  --noche-regla: #3d545e;
+  --noche-texto: #eef6f7;
+  --noche-suave: #9fb4bb;
+  --noche-flujo: #3fd3c6;
+  --noche-grave: #ff7a6b;
+  --noche-aviso: #f2c14e;
+}
+
+body { background: var(--lienzo); color: var(--pizarra); }
+
+/* ---------- barra superior: delgada, el protagonista es el chat ---------- */
+.cabecera,
+body.con-panorama .cabecera {
+  position: relative; z-index: 5; flex-wrap: nowrap; align-items: center; gap: 1.2rem;
+  padding: .55rem clamp(1rem, 3vw, 2rem); color: var(--blanco); border-bottom: 0;
+  background: linear-gradient(100deg, var(--turquesa-oscuro) 0%, var(--turquesa) 60%, #2cc7b1 100%);
+  box-shadow: 0 2px 10px rgba(14, 138, 148, .3);
+}
+.marca { gap: .7rem; flex-shrink: 0; }
+.marca-sello,
+body.con-panorama .marca-sello {
+  width: 2.3rem; height: 2.3rem; transform: none; border-radius: 50%;
+  color: var(--turquesa-oscuro); background: var(--blanco); font: 800 .72rem var(--sans);
+}
+.cabecera h1 { font: 700 1.1rem/1.15 var(--sans); letter-spacing: 0; }
+.cabecera .lema { display: none; }
+/* de la ficha solo queda el nombre del local y el periodo; lo demás está en el panorama */
+.ficha, body.con-panorama .ficha { flex: 1; min-width: 0; gap: .1rem 1.4rem; justify-content: flex-end; }
+.ficha > div:nth-child(n + 3) { display: none; }
+.ficha dt { color: rgba(255, 255, 255, .75); font-size: .62rem; letter-spacing: .1em; }
+.ficha dd, body.con-panorama .ficha dd { color: var(--blanco); font: 600 .82rem var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 26rem; }
+.ver-panorama {
+  flex-shrink: 0; padding: .45rem .95rem; font: 600 .85rem var(--sans); color: var(--turquesa-oscuro);
+  background: var(--blanco); border: 0; border-radius: 999px; cursor: pointer; box-shadow: 0 2px 6px rgba(0, 0, 0, .12);
+}
+.ver-panorama:hover { background: var(--turquesa-fondo); }
+.ver-panorama:focus-visible { outline: 3px solid rgba(255, 255, 255, .7); outline-offset: 2px; }
+
+/* ---------- la página es el chat ---------- */
+body { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+.pagina,
+body.con-panorama .pagina,
+body.con-panorama:not(.conversando) .pagina,
+body.con-panorama.panorama-abierto .pagina,
+body:not(.evidencia-abierta) .pagina {
+  flex: 1; min-height: 0; max-width: none; width: 100%; margin: 0; padding: 0; display: block;
+}
+.panel-derecho {
+  height: 100%; overflow-y: auto; display: flex; flex-direction: column;
+  padding: 1.6rem max(1rem, calc((100% - var(--ancho-chat)) / 2)) 0;
+}
+.panel-derecho > * { flex-shrink: 0; }
+.mapa, body.con-panorama .mapa { display: none; }
+
+/* saludo del agente, como su primer mensaje */
+.bienvenida { display: flex; gap: .8rem; align-items: flex-start; margin-bottom: 1.2rem; }
+.avatar {
+  display: grid; place-items: center; flex-shrink: 0; width: 2.4rem; height: 2.4rem; border-radius: 50%;
+  color: var(--blanco); background: linear-gradient(135deg, var(--turquesa), var(--menta)); font: 800 .7rem var(--sans);
+}
+.burbuja {
+  padding: 1rem 1.25rem; background: var(--blanco); border-radius: 4px 18px 18px 18px; box-shadow: var(--sombra-flotante);
+  font: .95rem/1.55 var(--sans);
+}
+.burbuja p { margin: .35rem 0 0; }
+.burbuja h2 { margin: 0; font: 700 1.25rem/1.25 var(--sans); color: var(--pizarra); }
+.panel-antetitulo { margin: 0 0 .2rem !important; font: 600 .78rem var(--sans); color: var(--turquesa-oscuro); letter-spacing: .04em; text-transform: uppercase; }
+.si-adjuntos { display: none; color: var(--pizarra-suave); }
+body.con-adjuntos .si-adjuntos { display: block; }
+body.conversando .bienvenida { opacity: .85; }
+
+/* la conversación */
+.cuerpo, body.con-panorama .cuerpo { display: block; margin: 0; }
+.informe { padding: 0; background: none; border: 0; box-shadow: none; }
+.informe-cabecera { position: static; padding: 0 0 .4rem; margin-bottom: .6rem; background: none; border-bottom: 1px solid var(--regla); }
+.informe-cabecera .etiqueta { color: var(--pizarra-suave); }
+.turno { margin-top: 1rem; }
+.turno + .turno { padding-top: 0; border-top: 0; }
+.turno-pregunta {
+  width: fit-content; max-width: 80%; margin: 0 0 .8rem auto; padding: .6rem 1rem;
+  color: var(--blanco); background: var(--turquesa-oscuro); border: 0; border-radius: 18px 18px 4px 18px; font: 500 .95rem var(--sans);
+}
+.turno .informe-texto, .turno .turno-pie {
+  margin-left: 3.2rem;
+}
+.turno .informe-texto {
+  padding: 1rem 1.25rem; background: var(--blanco); border-radius: 4px 18px 18px 18px; box-shadow: var(--sombra-flotante);
+  font: .98rem/1.65 var(--sans);
+}
+.turno-pie { margin-top: .45rem; }
+.adjunto-reconocido { margin-left: 3.2rem; border-radius: 4px 18px 18px 18px; }
+.evidencia, body.con-panorama.evidencia-abierta .evidencia {
+  position: static; max-height: none; margin-top: 1.2rem; padding: 1rem 1.25rem; background: var(--blanco);
+  border-radius: 14px; box-shadow: var(--sombra-flotante);
+}
+
+/* barra de escribir: siempre abajo, como en una app de mensajería */
+.zona-consulta,
+body.chat .zona-consulta,
+body.chat.con-panorama .zona-consulta,
+body.chat.con-panorama.conversando .zona-consulta {
+  order: 3; position: sticky; bottom: 0; z-index: 2; margin: auto 0 0; padding: 1.2rem 0 .9rem;
+  background: linear-gradient(180deg, rgba(243, 246, 247, 0), var(--lienzo) 22%); border-top: 0; box-shadow: none;
+}
+.cuerpo { order: 1; }
+.bienvenida { order: 0; }
+.consulta .etiqueta { display: none; }
+#formulario {
+  padding: .5rem .5rem .5rem .9rem; background: var(--blanco); border: 1px solid var(--regla); border-radius: 22px;
+  box-shadow: 0 6px 20px rgba(31, 52, 61, .1);
+}
+#formulario:focus-within { border-color: var(--turquesa); box-shadow: 0 0 0 3px rgba(27, 181, 193, .18), 0 6px 20px rgba(31, 52, 61, .1); }
+textarea, body.chat textarea, body.chat.con-panorama:not(.conversando) textarea {
+  min-height: 2.6rem; height: auto; padding: .45rem .2rem; font: 1rem/1.45 var(--sans); color: var(--pizarra);
+  background: transparent; border: 0; border-radius: 0; box-shadow: none; resize: none;
+}
+textarea::placeholder { color: #97a5ac; }
+textarea:focus-visible { outline: none; }
+.acciones,
+body.chat .acciones,
+body.chat:has(#hilo > *) .acciones,
+body.chat.con-panorama .consulta .acciones {
+  flex-wrap: nowrap; gap: .6rem; margin-top: .35rem; align-items: center;
+}
+.sugeridas,
+body.chat:has(#hilo > *) .sugeridas,
+body.chat.con-panorama .sugeridas {
+  flex-wrap: nowrap; overflow-x: auto; min-width: 0; flex: 1; padding-bottom: .15rem; scrollbar-width: thin;
+}
+.sugeridas button, body.chat.con-panorama .sugeridas button {
+  white-space: nowrap; padding: .28rem .75rem; font: .8rem var(--sans); color: var(--pizarra); background: var(--lienzo);
+  border: 1px solid var(--regla); border-radius: 999px;
+}
+.sugeridas button:hover { color: var(--turquesa-oscuro); background: var(--turquesa-fondo); border-color: var(--turquesa); border-style: solid; }
+.botones, body.chat.con-panorama .botones { flex-wrap: nowrap; flex-shrink: 0; gap: .45rem; margin-left: 0; }
+button.secundario {
+  color: var(--turquesa-oscuro); background: var(--blanco); border: 1.5px solid var(--turquesa); border-radius: 999px;
+  padding: .42rem .9rem; font: 600 .82rem var(--sans);
+}
+button.secundario:hover:not(:disabled) { background: var(--turquesa-fondo); }
+#enviar, body.chat.con-panorama:not(.conversando) #enviar {
+  padding: .5rem 1.15rem; color: var(--blanco); background: var(--turquesa-oscuro); border: 0; border-radius: 999px;
+  font: 600 .92rem var(--sans); box-shadow: none;
+}
+#enviar:hover:not(:disabled) { transform: none; background: var(--turquesa); box-shadow: 0 6px 16px rgba(27, 181, 193, .3); }
+#enviar:active:not(:disabled) { transform: translateY(1px); }
+.atajo { display: none; }
+.lista-adjuntos { margin-top: .5rem; }
+.progreso, body.chat .progreso { margin: .5rem 0 0; font-size: .8rem; }
+textarea:focus-visible, button:focus-visible, .sugeridas button:focus-visible, summary:focus-visible {
+  outline: 3px solid rgba(27, 181, 193, .45); outline-offset: 2px;
+}
+
+/* ---------- el panorama: panel lateral que se abre sobre el chat ---------- */
+.panorama,
+body.con-panorama .panorama,
+body.conversando:not(.panorama-abierto) .panorama { display: none; }
+body.panorama-abierto .panorama,
+body.panorama-abierto.conversando .panorama {
+  display: block; position: fixed; z-index: 20; top: 0; bottom: 0; left: 0; width: min(1080px, 92vw);
+  overflow-y: auto; margin: 0; padding: 1.2rem 1.6rem 2rem;
+  background:
+    linear-gradient(rgba(60, 74, 83, .05) 1px, transparent 1px) 0 0 / 28px 28px,
+    linear-gradient(90deg, rgba(60, 74, 83, .05) 1px, transparent 1px) 0 0 / 28px 28px,
+    var(--lienzo);
+  box-shadow: 12px 0 40px rgba(31, 52, 61, .28); animation: abrir-panel .25s ease-out;
+}
+body.panorama-abierto::after {
+  content: ""; position: fixed; inset: 0; z-index: 19; background: rgba(31, 46, 53, .35);
+}
+@keyframes abrir-panel { from { transform: translateX(-24px); opacity: 0; } }
+body.panorama-abierto #cerrar-panorama { display: inline-block; margin-left: auto; }
+.panorama-cabecera { align-items: center; }
+.panorama-cabecera h2 { font: 800 1.35rem/1.15 var(--sans); color: var(--pizarra); }
+.panorama-dato { display: none; }
+.panorama .tableros { grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr); }
+.hallazgos > li > *, .detalle, .consumo, .del-plano, .fuera, .panorama-espera { border-radius: 14px; }
+.panorama-espera { border-color: var(--regla); background: var(--blanco); font-family: var(--sans); }
+
+/* ---------- celular ---------- */
+@media (max-width: 760px) {
+  .ficha { display: none; }
+  .cabecera h1 { font-size: .98rem; }
+  .turno .informe-texto, .turno .turno-pie, .adjunto-reconocido { margin-left: 0; }
+  .turno-pregunta { max-width: 92%; }
+  .acciones, body.chat:has(#hilo > *) .acciones { flex-wrap: wrap; }
+  .sugeridas, body.chat:has(#hilo > *) .sugeridas { flex-basis: 100%; }
+  .botones { margin-left: auto; }
+  body.panorama-abierto .panorama { width: 100vw; padding: 1rem; }
+  .panorama .tableros { grid-template-columns: 1fr; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #enviar, button.secundario { transition: none; }
+  body.panorama-abierto .panorama { animation: none; }
+}
+@media print {
+  body { height: auto; overflow: visible; display: block; }
+  .panel-derecho { height: auto; overflow: visible; }
+  .cabecera { color: var(--pizarra); background: none; box-shadow: none; }
+  .ficha dt, .ficha dd { color: var(--pizarra); }
+  .bienvenida, .ver-panorama { display: none; }
+}
+
+/* antes de la primera pregunta la caja va bajo el saludo y las sugerencias se ven enteras, como tarjetas */
+body:not(.conversando) .zona-consulta,
+body.chat.con-panorama:not(.conversando) .zona-consulta { position: static; margin: 0 0 2rem 3.2rem; padding: 0; background: none; }
+body:not(.conversando) .consulta .acciones,
+body.chat.con-panorama:not(.conversando) .consulta .acciones { flex-wrap: wrap; }
+body:not(.conversando) .botones { margin-left: auto; }
+body:not(.conversando) .sugeridas,
+body.chat.con-panorama:not(.conversando) .sugeridas {
+  order: 2; flex-basis: 100%; flex-wrap: wrap; overflow: visible; gap: .5rem; padding-top: .7rem; border-top: 1px solid var(--regla);
+}
+body:not(.conversando) .sugeridas button,
+body.chat.con-panorama:not(.conversando) .sugeridas button { white-space: normal; text-align: left; padding: .45rem .9rem; font-size: .85rem; }
+body:not(.conversando) textarea { min-height: 3.4rem; }
+@media (max-width: 760px) {
+  body:not(.conversando) .zona-consulta, body.chat.con-panorama:not(.conversando) .zona-consulta { margin-left: 0; }
+}
+
+/* celular: la barra superior no debe desbordar; el título se acorta y el botón se achica */
+@media (max-width: 760px) {
+  .cabecera { gap: .5rem; }
+  .marca { min-width: 0; flex: 1 1 auto; flex-shrink: 1; }
+  .marca > div { min-width: 0; }
+  .marca-sello { flex-shrink: 0; }
+  .cabecera h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ver-panorama { flex-shrink: 0; padding: .35rem .7rem; font-size: .8rem; }
+}
